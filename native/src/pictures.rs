@@ -818,12 +818,15 @@ fn tick(path: &Path) {
     match state {
         Some(Ok((frame, position, duration, paused))) => {
             if let Some(frame) = frame {
+                let scale = window.window().scale_factor().max(0.5);
                 let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
                     &frame.rgba,
                     frame.width,
                     frame.height,
                 );
                 window.set_viewer_image(Image::from_rgba8(buffer));
+                window.set_viewer_image_width(frame.width as f32 / scale);
+                window.set_viewer_image_height(frame.height as f32 / scale);
                 window.set_viewer_has_image(true);
             }
             window.set_viewer_playing(!paused);
@@ -859,6 +862,8 @@ pub fn close_viewer() {
         ui.set_viewer_video(false);
         // The decoded original is the biggest thing the app holds: drop it.
         ui.set_viewer_image(Image::default());
+        ui.set_viewer_image_width(0.0);
+        ui.set_viewer_image_height(0.0);
         ui.set_viewer_has_image(false);
     }
 }

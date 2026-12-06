@@ -246,9 +246,18 @@ pub fn init(ui: &AppWindow) -> slint::Timer {
             winit::event::WindowEvent::DroppedFile(path) => crate::sending::dropped(path.clone()),
             winit::event::WindowEvent::HoveredFile(_) => crate::sending::hover(true),
             winit::event::WindowEvent::HoveredFileCancelled => crate::sending::hover(false),
-            // Activity for the passcode's auto-lock.
+            // Activity for the passcode's auto-lock, plus Mouse 4/5 chat navigation.
+            winit::event::WindowEvent::MouseInput { state, button, .. } => {
+                crate::passcode::touch();
+                if *state == winit::event::ElementState::Pressed {
+                    match button {
+                        winit::event::MouseButton::Back => crate::navigate_chat_soon(false),
+                        winit::event::MouseButton::Forward => crate::navigate_chat_soon(true),
+                        _ => {}
+                    }
+                }
+            }
             winit::event::WindowEvent::KeyboardInput { .. }
-            | winit::event::WindowEvent::MouseInput { .. }
             | winit::event::WindowEvent::MouseWheel { .. }
             | winit::event::WindowEvent::CursorMoved { .. } => crate::passcode::touch(),
             _ => {}

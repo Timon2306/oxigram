@@ -241,7 +241,7 @@ impl Player for GstPlayer {
     }
 
     fn is_paused(&self) -> bool {
-        self.paused.get()
+        self.paused.get() || self.ended.get()
     }
 
     fn seek(&mut self, seconds: f64) {

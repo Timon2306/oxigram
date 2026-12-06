@@ -154,6 +154,50 @@ struct App {
     dialogs_epoch: u64,
     /// Quotes of replies to messages that are not loaded.
     replies: replies::Replies,
+    /// Visited chats for Mouse 4 / Mouse 5 back/forward navigation.
+    nav_history: ChatHistory,
+}
+
+#[derive(Default)]
+struct ChatHistory {
+    entries: Vec<(i64, Option<i32>)>,
+    cursor: Option<usize>,
+}
+
+impl ChatHistory {
+    fn visit(&mut self, peer: i64, target: Option<i32>) {
+        if let Some(c) = self.cursor {
+            if self.entries.get(c) == Some(&(peer, target)) {
+                return;
+            }
+            self.entries.truncate(c + 1);
+        }
+        if self.entries.last() != Some(&(peer, target)) {
+            self.entries.push((peer, target));
+            if self.entries.len() > 100 {
+                self.entries.remove(0);
+            }
+        }
+        self.cursor = Some(self.entries.len() - 1);
+    }
+
+    fn step(&mut self, forward: bool, chat_open: bool) -> Option<(i64, Option<i32>)> {
+        let c = self.cursor?;
+        if forward {
+            if c + 1 < self.entries.len() {
+                self.cursor = Some(c + 1);
+                return self.entries.get(c + 1).copied();
+            }
+            None
+        } else if !chat_open {
+            self.entries.get(c).copied()
+        } else if c > 0 {
+            self.cursor = Some(c - 1);
+            self.entries.get(c - 1).copied()
+        } else {
+            None
+        }
+    }
 }
 
 thread_local! {
@@ -291,6 +335,7 @@ fn main() {
             selected: Vec::new(),
             search: search::State::new(&ui),
             replies: replies::Replies::default(),
+            nav_history: ChatHistory::default(),
             dialogs_epoch: 0,
         })
     });
@@ -470,6 +515,7 @@ fn forget_view() {
         app.avatar_order.clear();
         app.avatar_pending.clear();
         app.replies.clear();
+        app.nav_history = ChatHistory::default();
         app.selected.clear();
         app.compose = messages::Compose::None;
         app.dialogs_done = false;
@@ -858,8 +904,50 @@ fn comments_text(comments: i32) -> String {
     oxigram_core::trn!("{n} comment", "{n} comments", comments)
 }
 
-fn open_chat_at(peer: i64, target: Option<i32>) {    pictures::close_viewer();
+fn open_chat_at(peer: i64, target: Option<i32>) {
+    open_chat_internal(peer, target, true);
+}
+
+pub(crate) fn navigate_chat_soon(forward: bool) {
+    slint::Timer::single_shot(Duration::ZERO, move || navigate_chat(forward));
+}
+
+fn navigate_chat(forward: bool) {
+    if let Some(ui) = ui() {
+        if ui.get_stage() != "ready" {
+            return;
+        }
+        if ui.get_viewer_open() {
+            if !forward {
+                pictures::close_viewer();
+            }
+            return;
+        }
+        if ui.get_settings_open() {
+            if !forward {
+                ui.set_settings_open(false);
+            }
+            return;
+        }
+        if ui.get_drawer_open() {
+            if !forward {
+                ui.set_drawer_open(false);
+            }
+            return;
+        }
+    }
+    let next = with_app(|app| app.nav_history.step(forward, app.chat.is_some())).flatten();
+    if let Some((peer, target)) = next {
+        open_chat_internal(peer, target, false);
+    }
+}
+
+fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
+    pictures::close_viewer();
     let Some(generation) = with_app(|app| {
+        if record_history {
+            app.nav_history.visit(peer, target);
+        }
         app.chat = Some(peer);
         app.generation += 1;
         app.messages.clear();
@@ -1637,7 +1725,7 @@ fn latin_shortcut(text: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod latin_shortcut_tests {
-    use super::latin_shortcut;
+    use super::{ChatHistory, latin_shortcut};
 
     #[test]
     fn maps_russian_layout_and_control_characters() {
@@ -1647,5 +1735,29 @@ mod latin_shortcut_tests {
         assert_eq!(latin_shortcut("Я"), Some("Z"));
         assert_eq!(latin_shortcut("v"), None);
         assert_eq!(latin_shortcut("б"), None);
+    }
+
+    #[test]
+    fn chat_history_back_forward_and_branching() {
+        let mut h = ChatHistory::default();
+        assert_eq!(h.step(false, false), None);
+
+        h.visit(1, None);
+        h.visit(1, None);
+        h.visit(2, None);
+        h.visit(3, Some(42));
+
+        assert_eq!(h.step(false, true), Some((2, None)));
+        assert_eq!(h.step(false, true), Some((1, None)));
+        assert_eq!(h.step(false, true), None);
+        assert_eq!(h.step(true, true), Some((2, None)));
+
+        // Visiting a new chat from the middle drops forward history.
+        h.visit(4, None);
+        assert_eq!(h.step(true, true), None);
+        assert_eq!(h.step(false, true), Some((2, None)));
+
+        // When no chat is open (after Esc), Back reopens the current entry first.
+        assert_eq!(h.step(false, false), Some((2, None)));
     }
 }

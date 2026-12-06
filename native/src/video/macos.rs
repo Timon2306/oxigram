@@ -171,7 +171,7 @@ impl Player for MacPlayer {
     }
 
     fn is_paused(&self) -> bool {
-        self.paused
+        self.paused || (!self.looped && self.at_end())
     }
 
     fn seek(&mut self, seconds: f64) {
