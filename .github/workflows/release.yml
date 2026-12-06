@@ -124,13 +124,27 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  # Linux is built inside Debian 11, so the binary needs only glibc 2.31:
-  # it starts on Ubuntu 20.04+, Debian 11+, ALT p10+, Fedora 33+ and the like
+  # Linux is built inside Debian 11, so the binaries need only glibc 2.31:
+  # they start on Ubuntu 20.04+, Debian 11+, ALT p10+, Fedora 33+ and the like
   # (built on the Ubuntu 22.04 runner it needed glibc 2.35).
   build-linux:
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux-x64
+            target: x86_64-unknown-linux-gnu
+            arch-dir: x86_64-linux-gnu
+            apprun: AppRun-x86_64
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            arch-dir: aarch64-linux-gnu
+            apprun: AppRun-aarch64
+    runs-on: ${{ matrix.os }}
     container: debian:bullseye
     env:
       # No FUSE inside the container: AppImage tools unpack themselves instead.
@@ -158,29 +172,35 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-gnu
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
-          key: x86_64-unknown-linux-gnu-bullseye
+          key: ${{ matrix.target }}-bullseye
 
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked
 
       - name: Build
-        run: cargo build --release --locked -p oxigram-native --target x86_64-unknown-linux-gnu --features gstreamer
+        run: cargo build --release --locked -p oxigram-native --target ${{ matrix.target }} --features gstreamer
+
+      # AppImage extra library paths match the target architecture.
+      - name: AppImage library paths
+        if: matrix.arch-dir != 'x86_64-linux-gnu'
+        shell: bash
+        run: sed -i 's|/usr/lib/x86_64-linux-gnu/|/usr/lib/${{ matrix.arch-dir }}/|g' native/Cargo.toml
 
       # Packages the binary built above; cargo packager takes no --features.
       - name: Package
         working-directory: native
         shell: bash
         run: |
-          chmod 755 "$HOME/.cache/.cargo-packager/AppImage/AppRun-x86_64" 2>/dev/null || true
-          if ! cargo packager --release --target x86_64-unknown-linux-gnu --formats deb,appimage; then
-            chmod 755 "$HOME/.cache/.cargo-packager/AppImage/AppRun-x86_64"
+          chmod 755 "$HOME/.cache/.cargo-packager/AppImage/${{ matrix.apprun }}" 2>/dev/null || true
+          if ! cargo packager --release --target ${{ matrix.target }} --formats deb,appimage; then
+            chmod 755 "$HOME/.cache/.cargo-packager/AppImage/${{ matrix.apprun }}" 2>/dev/null || true
             rm -rf ../target/packager/.cargo-packager/appimage/oxigram-native.AppDir
-            cargo packager --release --target x86_64-unknown-linux-gnu --formats appimage
+            cargo packager --release --target ${{ matrix.target }} --formats appimage
           fi
 
       - name: Collect installers
@@ -189,7 +209,7 @@ jobs:
           shopt -s extglob nullglob
           mkdir -p out
           cd target/packager
-          for f in *.{deb,AppImage}; do cp "$f" "../../out/oxigram-linux-x64-$f"; done
+          for f in *.{deb,AppImage}; do cp "$f" "../../out/oxigram-${{ matrix.name }}-$f"; done
           ls -l ../../out
 
       # The plain binary, no package manager: same shared libraries as the
@@ -198,14 +218,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p portable
-          cp target/x86_64-unknown-linux-gnu/release/oxigram-native portable/Oxigram
+          cp target/${{ matrix.target }}/release/oxigram-native portable/Oxigram
           printf 'Oxigram keeps its data in this folder.\n' > portable/portable
-          tar -czf out/oxigram-linux-x64-portable.tar.gz -C portable .
+          tar -czf out/oxigram-${{ matrix.name }}-portable.tar.gz -C portable .
           ls -l out
 
       - uses: actions/upload-artifact@v6
         with:
-          name: oxigram-linux-x64
+          name: oxigram-${{ matrix.name }}
           path: out/*
           if-no-files-found: error
 
@@ -251,14 +271,14 @@ jobs:
             - `oxigram-windows-x64-…-setup.exe` — Windows 10/11, 64 бита (обычный ПК)
             - `oxigram-windows-x86-…-setup.exe` — Windows 10/11, 32 бита
             - `oxigram-windows-arm64-…-setup.exe` — Windows 11 на ARM (Snapdragon, Surface Pro X)
-            - `oxigram-linux-x64-….deb` — Ubuntu, Debian, Mint (Ubuntu 20.04 / Debian 11 и новее)
-            - `oxigram-linux-x64-….AppImage` — другие дистрибутивы (`chmod +x`, затем запустить); нужен glibc 2.31+ (ALT p10, Fedora 33 и новее)
+            - `oxigram-linux-x64-….deb` / `oxigram-linux-arm64-….deb` — Ubuntu, Debian, Mint (Ubuntu 20.04 / Debian 11 и новее; x64 и arm64)
+            - `oxigram-linux-x64-….AppImage` / `oxigram-linux-arm64-….AppImage` — другие дистрибутивы (`chmod +x`, затем запустить); нужен glibc 2.31+ (ALT p10, Fedora 33 и новее)
             - `oxigram-macos-apple-silicon-….dmg` — Mac на M1/M2/M3/M4 (macOS 11+)
             - `oxigram-macos-intel-….dmg` — Mac на Intel (macOS 10.13 High Sierra и новее)
 
             Портативные сборки — без установщика, просто распаковать и запустить:
             - `oxigram-windows-x64-portable.zip` (и x86 / arm64) — тот же exe, рядом лежит файл `portable`, поэтому ключи API, сессия, настройки и кэш хранятся **в этой же папке**: папку можно положить на флешку и носить с собой;
-            - `oxigram-linux-x64-portable.tar.gz` — бинарник, те же системные библиотеки, что у .deb (GTK 3, libayatana-appindicator, ALSA).
+            - `oxigram-linux-x64-portable.tar.gz` (и `arm64`) — бинарник, те же системные библиотеки, что у .deb (GTK 3, libayatana-appindicator, ALSA).
 
             Сборки без цифровой подписи:
             - Windows: если SmartScreen предупреждает — «Подробнее» → «Выполнить в любом случае».
