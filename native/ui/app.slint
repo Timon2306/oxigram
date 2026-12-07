@@ -5075,7 +5075,7 @@ export component AppWindow inherits Window {
                             Rectangle {
                                 horizontal-stretch: 1;
                                 border-radius: 8px;
-                                background: root.picker-tab == "emoji" ? Theme.selected : picker-tab-emoji-touch.has-hover ? Theme.hover : transparent;
+                                background: root.picker-tab == "emoji" ? Theme.active : picker-tab-emoji-touch.has-hover ? Theme.hover : transparent;
                                 picker-tab-emoji-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
@@ -5084,7 +5084,7 @@ export component AppWindow inherits Window {
                                 }
                                 Text {
                                     text: @tr("Emoji");
-                                    color: root.picker-tab == "emoji" ? white : Theme.text;
+                                    color: root.picker-tab == "emoji" ? Theme.active-text : Theme.text;
                                     font-size: 13px;
                                     font-weight: 600;
                                     horizontal-alignment: center;
@@ -5094,7 +5094,7 @@ export component AppWindow inherits Window {
                             Rectangle {
                                 horizontal-stretch: 1;
                                 border-radius: 8px;
-                                background: root.picker-tab == "stickers" ? Theme.selected : picker-tab-stickers-touch.has-hover ? Theme.hover : transparent;
+                                background: root.picker-tab == "stickers" ? Theme.active : picker-tab-stickers-touch.has-hover ? Theme.hover : transparent;
                                 picker-tab-stickers-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
@@ -5103,7 +5103,7 @@ export component AppWindow inherits Window {
                                 }
                                 Text {
                                     text: @tr("Stickers");
-                                    color: root.picker-tab == "stickers" ? white : Theme.text;
+                                    color: root.picker-tab == "stickers" ? Theme.active-text : Theme.text;
                                     font-size: 13px;
                                     font-weight: 600;
                                     horizontal-alignment: center;
@@ -5113,7 +5113,7 @@ export component AppWindow inherits Window {
                             Rectangle {
                                 horizontal-stretch: 1;
                                 border-radius: 8px;
-                                background: root.picker-tab == "gifs" ? Theme.selected : picker-tab-gifs-touch.has-hover ? Theme.hover : transparent;
+                                background: root.picker-tab == "gifs" ? Theme.active : picker-tab-gifs-touch.has-hover ? Theme.hover : transparent;
                                 picker-tab-gifs-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
@@ -5122,7 +5122,7 @@ export component AppWindow inherits Window {
                                 }
                                 Text {
                                     text: @tr("GIFs");
-                                    color: root.picker-tab == "gifs" ? white : Theme.text;
+                                    color: root.picker-tab == "gifs" ? Theme.active-text : Theme.text;
                                     font-size: 13px;
                                     font-weight: 600;
                                     horizontal-alignment: center;

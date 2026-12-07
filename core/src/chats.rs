@@ -856,6 +856,7 @@ fn peer_photo(peer: &Peer) -> Option<String> {
         Peer::User(user) => user.photo().map(|photo| photo.photo_id.to_string()),
         Peer::Group(group) => group.photo().map(|photo| photo.photo_id.to_string()),
         Peer::Channel(channel) => channel.photo().map(|photo| photo.photo_id.to_string()),
+        _ => None,
     }
 }
 
@@ -1252,7 +1253,7 @@ pub fn preview(message: &Message) -> String {
     let raw_text = service::text(message).unwrap_or_else(|| message.text().to_owned());
     let text = match message.fmt_entities().filter(|_| message.action().is_none()) {
         Some(list) => cache::mask_spoilers(&raw_text, &entities(list)),
-        None => raw_text,
+        None => std::borrow::Cow::Borrowed(raw_text.as_str()),
     };
     let mut line: String = text
         .chars()
