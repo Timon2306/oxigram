@@ -1467,7 +1467,7 @@ impl App {
                 if has_spoiler && !revealed {
                     oxigram_core::store::chats::mask_spoilers(&p.text, &p.entities)
                 } else {
-                    p.text.clone()
+                    std::borrow::Cow::Borrowed(p.text.as_str())
                 }
             })
             .filter(|t| !t.is_empty())
