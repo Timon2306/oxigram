@@ -35,21 +35,23 @@ is no browser engine and no GPU driver in memory.
 <td width="50%" valign="top">
 
 **💬 Chats**
-- Chat folders as tabs, Archive, pinned chats
+- Chat folders as tabs, Archive, pinned chats, pinned message banner
 - Search across chats and inside one (Ctrl+F)
 - Mute, mark read/unread, archive, clear, leave
 - Drafts per chat, contacts, a profile column
 - "Typing…" in the header and the chat list
+- Back/Forward chat navigation with Mouse 4 / Mouse 5
 
 </td>
 <td width="50%" valign="top">
 
 **✉️ Messages**
-- Replies, editing, forwarding, deleting, pinning
+- Replies, editing, forwarding, deleting, pinning, copy message link
 - Select several messages to forward or delete
-- Reactions (custom emoji too), read ticks
-- Colour emoji without a GPU
-- `**bold**`, `__italic__`, `||spoiler||` shortcuts
+- Channel post comments (opens the discussion thread)
+- Group sender avatars, reactions (custom emoji too), read ticks
+- Colour emoji without a GPU; emoji, sticker and GIF picker
+- `**bold**`, `__italic__`, `||spoiler||` (masked until clicked)
 
 </td>
 </tr>
@@ -58,8 +60,8 @@ is no browser engine and no GPU driver in memory.
 
 **🖼️ Media**
 - Photos and albums, a full-window viewer
-- Video plays inside the app (Windows 8+, macOS, Linux with GStreamer)
-- Voice messages with a waveform, music
+- Video & round video messages play inside the app (Windows 8+, macOS, Linux with GStreamer)
+- Voice messages with a waveform; music player with queue, volume and repeat
 - Send files by button, Ctrl+V or drag and drop; albums, progress, cancel
 - "Memory saver" switches for avatars, pictures, GIFs, custom emoji
 
@@ -67,12 +69,12 @@ is no browser engine and no GPU driver in memory.
 <td valign="top">
 
 **🖥️ Desktop**
-- Notifications that respect muted chats; "mute all" in the tray
-- Tray mode, start with the system, one running copy
+- Notifications (including incoming call alerts) respecting muted chats; "mute all" in the tray
+- Tray mode, start with the system, portable mode (`portable` marker), one running copy
 - Local passcode: data on disk encrypted (Argon2id, ChaCha20-Poly1305), auto-lock, Ctrl+L
 - SOCKS5 and HTTP proxies, or the built-in WebSocket bypass (through
   Telegram Web's addresses, no server needed), set up before the API keys
-- Light and dark themes, text size
+- Light and dark themes, scalable text across chats, list and menus
 - Keyboard first: Ctrl+Tab, ↑ to edit, Ctrl+F, Esc
 
 </td>
@@ -91,8 +93,11 @@ Installers are attached to the [releases](https://github.com/Timon2306/oxigram/r
 | `oxigram-windows-x64-…-setup.exe` | Windows 10/11, 64-bit |
 | `oxigram-windows-x86-…-setup.exe` | Windows 10/11, 32-bit |
 | `oxigram-windows-arm64-…-setup.exe` | Windows 11 on ARM |
-| `oxigram-linux-x64-….deb` | Ubuntu 20.04+, Debian 11+, Mint |
-| `oxigram-linux-x64-….AppImage` | other distributions (glibc 2.31+: ALT p10, Fedora 33 and newer) |
+| `oxigram-windows-*-portable.zip` | Windows portable archive (`portable` marker keeps data in the folder) |
+| `oxigram-linux-x64-….deb` | Ubuntu 20.04+, Debian 11+, Mint (x64) |
+| `oxigram-linux-arm64-….deb` | Ubuntu 20.04+, Debian 11+ (ARM64) |
+| `oxigram-linux-x64-….AppImage` / `…arm64….AppImage` | other distributions (glibc 2.31+: ALT p10, Fedora 33 and newer) |
+| `oxigram-linux-x64-portable.tar.gz` / `…arm64-portable.tar.gz` | Linux portable archive |
 | `oxigram-macos-apple-silicon-….dmg` | Mac with M1/M2/M3/M4 (macOS 11+) |
 | `oxigram-macos-intel-….dmg` | Mac with Intel (macOS 10.13 High Sierra+) |
 
@@ -170,8 +175,10 @@ native/              the app: Slint window and its Rust side
   src/pictures.rs    pictures, albums, the viewer
   src/video/         video playback per system (Media Foundation,
                      AVFoundation, GStreamer)
-  src/audio.rs       voice messages and music
+  src/audio.rs       voice messages and music (queue, volume, repeat)
   src/sending.rs     sending files
+  src/pinned.rs      pinned message banner
+  src/picker.rs      emoji, sticker and GIF picker
   src/…              reactions, search, folders, tray, notifications, proxy…
   vendor/            Slint's software renderer with colour emoji
 ```

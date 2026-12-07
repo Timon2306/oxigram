@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest an improvement or lightweight feature for Oxigram
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature description
+      description: What would you like Oxigram to do?
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Why is this useful?
+      description: Describe the workflow or problem this feature solves while keeping Oxigram fast and lightweight.
