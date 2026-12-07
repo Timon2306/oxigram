@@ -62,6 +62,10 @@ pub struct MessageRow {
     pub peer_id: i64,
     pub sender_id: Option<i64>,
     pub sender_name: String,
+    /// The sender's profile photo ID (for group avatars; not cached on disk
+    /// in SQLite, fresh history brings it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_photo: Option<String>,
     pub date: i64,
     pub text: String,
     /// "text", or what stands in for content the client does not render yet.
@@ -131,6 +135,81 @@ pub struct Entity {
     /// Target of a "textUrl", or the user ID of a "mentionName".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+}
+
+/// A UTF-16 entity's byte range, excluding invalid or partial code points.
+pub fn entity_byte_range(text: &str, offset: i32, length: i32) -> Option<(usize, usize)> {
+    let start = usize::try_from(offset).ok()?;
+    let end = usize::try_from(offset.checked_add(length)?).ok()?;
+    if end <= start {
+        return None;
+    }
+    let mut bytes = None;
+    let mut utf16 = 0;
+    for (byte, character) in text.char_indices().chain(std::iter::once((text.len(), '\0'))) {
+        if utf16 == start {
+            bytes = Some(byte);
+        }
+        if utf16 == end {
+            return Some((bytes?, byte));
+        }
+        if utf16 > end {
+            break;
+        }
+        utf16 += character.len_utf16();
+    }
+    None
+}
+
+/// Ordered, non-overlapping byte ranges of spoiler text.
+pub fn spoiler_ranges(text: &str, entities: &[Entity]) -> Vec<(usize, usize)> {
+    let mut ranges: Vec<_> = entities
+        .iter()
+        .filter(|entity| entity.kind == "spoiler")
+        .filter_map(|entity| entity_byte_range(text, entity.offset, entity.length))
+        .collect();
+    ranges.sort_unstable();
+    let mut joined: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some((_, last_end)) = joined.last_mut()
+            && start <= *last_end
+        {
+            *last_end = (*last_end).max(end);
+        } else {
+            joined.push((start, end));
+        }
+    }
+    joined
+}
+
+/// Replaces spoiler spans with `▰` while preserving UTF-16 offsets of any
+/// surrounding entities.
+pub fn mask_spoilers<'a>(text: &'a str, entities: &[Entity]) -> std::borrow::Cow<'a, str> {
+    let ranges = spoiler_ranges(text, entities);
+    if ranges.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, end) in ranges {
+        masked.push_str(&text[at..start]);
+        mask_spoiler(&mut masked, &text[start..end]);
+        at = end;
+    }
+    masked.push_str(&text[at..]);
+    std::borrow::Cow::Owned(masked)
+}
+
+pub fn mask_spoiler(out: &mut String, text: &str) {
+    for c in text.chars() {
+        if c.is_whitespace() {
+            out.push(c);
+        } else {
+            for _ in 0..c.len_utf16() {
+                out.push('▰');
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -508,6 +587,7 @@ pub fn load_messages(
                 duration: row.get(19)?,
                 comments: row.get(20)?,
                 waveform: Vec::new(),
+                sender_photo: None,
                 track: String::new(),
                 buttons: Vec::new(),
             })
@@ -550,6 +630,7 @@ mod tests {
             peer_id: 7,
             sender_id: Some(7),
             sender_name: "Ann".into(),
+            sender_photo: None,
             date: 1000 + i64::from(id),
             text: format!("message {id}"),
             kind: "text".into(),
@@ -656,5 +737,20 @@ mod tests {
         // Short page before 7: the server has only 5 left, the rest are gone.
         sync_history_page(&mut conn, 7, Some(7), 3, &[message(5)]).unwrap();
         assert_eq!(ids(&load_messages(&conn, 7, None, 20).unwrap()), [10, 8, 7, 5]);
+    }
+
+    #[test]
+    fn spoiler_masking_preserves_utf16_offsets() {
+        let text = "hi 😀sec ok";
+        // "😀sec" starts at UTF-16 offset 3, length 5 (2 for 😀 + 3 for sec).
+        let entities = vec![
+            Entity { kind: "spoiler".into(), offset: 3, length: 5, target: None },
+            Entity { kind: "bold".into(), offset: 9, length: 2, target: None },
+        ];
+        let masked = mask_spoilers(text, &entities);
+        assert_eq!(masked.as_ref(), "hi ▰▰▰▰▰ ok");
+        assert_eq!(masked.encode_utf16().count(), text.encode_utf16().count());
+        let (s, e) = entity_byte_range(&masked, 9, 2).unwrap();
+        assert_eq!(&masked[s..e], "ok");
     }
 }

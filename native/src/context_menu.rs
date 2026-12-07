@@ -20,6 +20,7 @@ const REPLY: &str = "M10 7 4 12l6 5v-3c5 0 8 1 10 5 0-6-3-10-10-10V7z";
 /// A text cursor between selection handles.
 const SELECT: &str = "M9 4h6M9 20h6M12 4v16";
 pub(crate) const COPY: &str = "M8 8h11v12H8zM5 16V4h11";
+const LINK: &str = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71";
 const EDIT: &str = "M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4";
 pub(crate) const FORWARD: &str = "M14 7l6 5-6 5v-3c-5 0-8 1-10 5 0-6 3-10 10-10V7z";
 /// A ticked circle.
@@ -127,6 +128,9 @@ pub fn wire(ui: &AppWindow) {
         }
         if can_post {
             items.push(entry("pin", &tr!("Pin"), PIN));
+        }
+        if m.peer_id <= -1_000_000_000_000 {
+            items.push(entry("copy-msg-link", &tr!("Copy Message Link"), LINK));
         }
         items.extend(crate::files::menu_entries(&m));
         // One entry per link (up to three), with the address when several.

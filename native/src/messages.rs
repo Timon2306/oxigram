@@ -51,8 +51,28 @@ pub(crate) fn message_action(id: i32, name: SharedString) {
             let peer = row.peer_id;
             run(
                 async move { actions::pin_message(tg(), peer, id, true).await },
+                move |done| match done {
+                    Ok(()) => {
+                        crate::menus::toast(tr!("Message pinned"));
+                        if with_app(|app| app.chat == Some(peer)).unwrap_or(false) {
+                            crate::pinned::load(peer);
+                        }
+                    }
+                    Err(err) => crate::menus::toast(&format::error(&err)),
+                },
+            );
+        }
+        "copy-msg-link" => {
+            let peer = row.peer_id;
+            run(
+                async move { actions::message_link(tg(), peer, id).await },
                 |done| match done {
-                    Ok(()) => crate::menus::toast(tr!("Message pinned")),
+                    Ok(link) => {
+                        if let Some(ui) = ui() {
+                            ui.invoke_copy_text(link.into());
+                        }
+                        crate::menus::toast(tr!("Link copied"));
+                    }
                     Err(err) => crate::menus::toast(&format::error(&err)),
                 },
             );

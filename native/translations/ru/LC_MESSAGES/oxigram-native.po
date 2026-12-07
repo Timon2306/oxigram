@@ -2148,3 +2148,30 @@ msgstr "Войти по номеру телефона"
 
 msgid "On your phone, open Telegram → Settings → Devices → Link Desktop Device, and point the camera at this code."
 msgstr "На телефоне откройте Telegram → Настройки → Устройства → Подключить устройство и наведите камеру на этот код."
+
+msgid "Found a bug?"
+msgstr "Нашли баг?"
+
+msgid "Pinned Message"
+msgstr "Закреплённое сообщение"
+
+msgid "Pinned Message #{}"
+msgstr "Закреплённое сообщение #{}"
+
+msgid "Copy Message Link"
+msgstr "Копировать ссылку на сообщение"
+
+msgid "Emoji"
+msgstr "Эмодзи"
+
+msgid "Stickers"
+msgstr "Стикеры"
+
+msgid "GIFs"
+msgstr "GIF"
+
+msgid "No stickers found"
+msgstr "Стикеры не найдены"
+
+msgid "No saved GIFs"
+msgstr "Нет сохранённых GIF"

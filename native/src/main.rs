@@ -23,7 +23,9 @@ mod i18n;
 mod links;
 mod menus;
 mod messages;
+mod picker;
 mod pictures;
+mod pinned;
 mod replies;
 mod notify;
 mod passcode;
@@ -154,6 +156,10 @@ struct App {
     dialogs_epoch: u64,
     /// Quotes of replies to messages that are not loaded.
     replies: replies::Replies,
+    /// Pinned messages of the open chat.
+    pinned: pinned::Pinned,
+    /// Message IDs whose spoiler mask was tapped open during this chat session.
+    revealed_spoilers: HashSet<i32>,
     /// Visited chats for Mouse 4 / Mouse 5 back/forward navigation.
     nav_history: ChatHistory,
 }
@@ -335,6 +341,8 @@ fn main() {
             selected: Vec::new(),
             search: search::State::new(&ui),
             replies: replies::Replies::default(),
+            pinned: pinned::Pinned::default(),
+            revealed_spoilers: HashSet::new(),
             nav_history: ChatHistory::default(),
             dialogs_epoch: 0,
         })
@@ -439,6 +447,18 @@ fn main() {
     drafts::wire(&ui);
     contacts::wire(&ui);
     profile::wire(&ui);
+    pinned::wire(&ui);
+    picker::wire(&ui);
+    ui.on_want_sender_avatar(request_sender_avatar);
+    ui.on_reveal_spoiler(|id| {
+        with_app(|app| {
+            if app.revealed_spoilers.insert(id)
+                && let Some(index) = app.messages.iter().position(|m| m.id == id)
+            {
+                app.refresh_row(index);
+            }
+        });
+    });
 
     // Expires "печатает…" entries; does nothing while nobody types.
     let typing_timer = slint::Timer::default();
@@ -515,6 +535,8 @@ fn forget_view() {
         app.avatar_order.clear();
         app.avatar_pending.clear();
         app.replies.clear();
+        app.pinned = pinned::Pinned::default();
+        app.revealed_spoilers.clear();
         app.nav_history = ChatHistory::default();
         app.selected.clear();
         app.compose = messages::Compose::None;
@@ -524,6 +546,7 @@ fn forget_view() {
         app.prefetched = false;
         if let Some(ui) = app.ui.upgrade() {
             app.search.reset(&ui);
+            ui.set_pinned_text(SharedString::new());
             ui.set_chat_open(false);
             ui.set_settings_open(false);
             ui.set_drawer_open(false);
@@ -531,6 +554,7 @@ fn forget_view() {
             ui.invoke_set_composer(SharedString::new());
         }
     });
+    picker::reset();
 }
 
 fn ui() -> Option<AppWindow> {
@@ -682,12 +706,15 @@ fn wire_main(ui: &AppWindow) {
             app.compose = messages::Compose::None;
             app.thumbs.clear();
             app.selected.clear();
+            app.pinned = pinned::Pinned::default();
+            app.revealed_spoilers.clear();
             if let Some(ui) = app.ui.upgrade() {
                 ui.set_select_mode(false);
             }
             app.set_messages(Vec::new());
             if let Some(ui) = app.ui.upgrade() {
                 app.search.reset(&ui);
+                ui.set_pinned_text(SharedString::new());
                 ui.set_chat_open(false);
                 ui.set_info_open(false);
                 ui.set_bar_mode(SharedString::new());
@@ -695,6 +722,7 @@ fn wire_main(ui: &AppWindow) {
             }
             app.refresh_dialogs();
         });
+        picker::reset();
         tg().ui.set_active_chat(None);
     });
     ui.on_toggle_mute(|| {
@@ -830,6 +858,31 @@ fn request_avatar(peer: i64) {
     }) else {
         return;
     };
+    fetch_avatar(peer, photo_id, px);
+}
+
+/// Fetches the profile photo for the sender of group message `msg_id`.
+fn request_sender_avatar(msg_id: i32) {
+    let Some(Some((sender_id, photo_id, px))) = with_app(|app| {
+        if !app.settings.avatars {
+            return None;
+        }
+        let m = app.messages.iter().find(|m| m.id == msg_id)?;
+        let sender_id = m.sender_id?;
+        if app.avatars.contains_key(&sender_id) || app.avatar_pending.contains(&sender_id) {
+            return None;
+        }
+        let photo_id = m.sender_photo.clone()?;
+        app.avatar_pending.insert(sender_id);
+        let scale = app.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor());
+        Some((sender_id, photo_id, (AVATAR_PX * scale).ceil() as u32))
+    }) else {
+        return;
+    };
+    fetch_avatar(sender_id, photo_id, px);
+}
+
+fn fetch_avatar(peer: i64, photo_id: String, px: u32) {
     run(
         async move {
             let path = chats::avatar(tg(), peer, &photo_id).await.ok()?;
@@ -954,6 +1007,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
         app.message_model.clear();
         app.thumbs.clear();
         app.replies.clear();
+        app.revealed_spoilers.clear();
         app.selected.clear();
         if let Some(ui) = app.ui.upgrade() {
             ui.set_select_mode(false);
@@ -997,6 +1051,8 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
     }) else {
         return;
     };
+    picker::reset();
+    pinned::load(peer);
     reactions::load_allowed(peer, generation);
     profile::chat_changed();
     tg().ui.set_active_chat(Some(peer));
@@ -1227,6 +1283,13 @@ impl App {
         {
             self.show_chat_photo(&ui);
         }
+        if self.chat_kind() == "group" {
+            for index in 0..self.messages.len() {
+                if self.messages[index].sender_id == Some(peer) {
+                    self.refresh_row(index);
+                }
+            }
+        }
     }
 
     fn unread_total(&self) -> i32 {
@@ -1395,10 +1458,18 @@ impl App {
         } else {
             0
         };
+        let revealed = parts.iter().any(|p| self.revealed_spoilers.contains(&p.id));
+        let has_spoiler = parts.iter().any(|p| p.entities.iter().any(|e| e.kind == "spoiler"));
         // The caption of an album may sit on any of its messages.
         let text = parts
             .iter()
-            .map(|p| p.text.as_str())
+            .map(|p| {
+                if has_spoiler && !revealed {
+                    oxigram_core::store::chats::mask_spoilers(&p.text, &p.entities)
+                } else {
+                    p.text.clone()
+                }
+            })
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
@@ -1421,8 +1492,8 @@ impl App {
         };
         let reaction_rows = self.reaction_rows(&parts);
         // Links only for a single message's text (an album caption keeps plain text).
-        let rich = if parts.len() == 1 {
-            links::markdown(&m.text, &m.entities).and_then(|md| slint::StyledText::from_markdown(&md).ok())
+        let rich = if parts.len() == 1 && (!has_spoiler || revealed) {
+            links::markdown(&text, &m.entities).and_then(|md| slint::StyledText::from_markdown(&md).ok())
         } else {
             None
         };
@@ -1430,6 +1501,14 @@ impl App {
         let track = audio::item(m);
         let has_reactions = parts.iter().any(|p| !p.reactions.is_empty());
         let quote = replies::quote(self, m);
+        let group_incoming = group && !m.outgoing && !service;
+        let show_sender_avatar = group_incoming && tail;
+        let sender_id = m.sender_id.unwrap_or_default();
+        let sender_photo = if show_sender_avatar && self.settings.avatars {
+            m.sender_id.and_then(|id| self.avatars.get(&id).cloned())
+        } else {
+            None
+        };
         // Reactions go under the picture, with the time below them.
         let media_only = media.is_some() && text.is_empty() && label.is_empty() && file_items.is_empty() && !has_reactions;
         MessageItem {
@@ -1464,12 +1543,24 @@ impl App {
             time: format::time(m.date).into(),
             outgoing: m.outgoing,
             ticks,
-            sender: if group && !m.outgoing && !joined && !service {
+            sender: if group_incoming && !joined {
                 m.sender_name.clone().into()
             } else {
                 SharedString::new()
             },
-            sender_color: format::name_color(m.sender_id.unwrap_or_default()),
+            sender_color: format::name_color(sender_id),
+            sender_slot: group_incoming,
+            show_sender_avatar,
+            sender_initial: if show_sender_avatar {
+                format::initial(&m.sender_name).into()
+            } else {
+                SharedString::new()
+            },
+            sender_avatar_color: format::avatar_color(sender_id),
+            sender_photo: sender_photo.clone().unwrap_or_default(),
+            has_sender_photo: sender_photo.is_some(),
+            has_spoiler,
+            spoiler_revealed: revealed,
             service,
             day: if new_day { format::day(m.date).into() } else { SharedString::new() },
             edited: m.edited,

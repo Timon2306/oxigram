@@ -851,14 +851,26 @@ pub fn display_name(peer: &Peer) -> String {
     }
 }
 
+fn peer_photo(peer: &Peer) -> Option<String> {
+    match peer {
+        Peer::User(user) => user.photo().map(|photo| photo.photo_id.to_string()),
+        Peer::Group(group) => group.photo().map(|photo| photo.photo_id.to_string()),
+        Peer::Channel(channel) => channel.photo().map(|photo| photo.photo_id.to_string()),
+    }
+}
+
 pub fn peer_summary(peer: Option<&Peer>) -> PeerSummary {
-    let (kind, photo_id) = match peer {
+    let kind = match peer {
         // The chat with oneself is "Saved Messages"; the frontend names it.
-        Some(Peer::User(user)) if user.is_self() => ("saved", None),
-        Some(Peer::User(user)) => ("user", user.photo().map(|photo| photo.photo_id)),
-        Some(Peer::Group(group)) => ("group", group.photo().map(|photo| photo.photo_id)),
-        Some(Peer::Channel(channel)) => ("channel", channel.photo().map(|photo| photo.photo_id)),
-        _ => ("group", None),
+        Some(Peer::User(user)) if user.is_self() => "saved",
+        Some(Peer::User(_)) => "user",
+        Some(Peer::Group(_)) => "group",
+        Some(Peer::Channel(_)) => "channel",
+        _ => "group",
+    };
+    let photo_id = match (kind, peer) {
+        ("saved", _) | (_, None) => None,
+        (_, Some(peer)) => peer_photo(peer),
     };
     PeerSummary {
         kind: kind.to_owned(),
@@ -866,7 +878,7 @@ pub fn peer_summary(peer: Option<&Peer>) -> PeerSummary {
             ("saved", _) | (_, None) => String::new(),
             (_, Some(peer)) => display_name(peer),
         },
-        photo_id: photo_id.map(|id| id.to_string()),
+        photo_id,
     }
 }
 
@@ -1153,6 +1165,7 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
         // Short updates carry no sender; an ID of 0 means "unknown".
         sender_id: message.sender_id().map(dialog_id).filter(|id| *id != 0),
         sender_name: message.sender().map(display_name).unwrap_or_default(),
+        sender_photo: message.sender().and_then(peer_photo),
         date: message.date().as_second(),
         text: service::text(message).unwrap_or_else(|| message.text().to_owned()),
         kind: info.kind.to_owned(),
@@ -1236,7 +1249,11 @@ fn buttons(message: &Message) -> Vec<Vec<cache::InlineButton>> {
 /// One-line text for the dialog list; "[kind]" when only the kind describes it.
 pub fn preview(message: &Message) -> String {
     const MAX_CHARS: usize = 120;
-    let text = service::text(message).unwrap_or_else(|| message.text().to_owned());
+    let raw_text = service::text(message).unwrap_or_else(|| message.text().to_owned());
+    let text = match message.fmt_entities().filter(|_| message.action().is_none()) {
+        Some(list) => cache::mask_spoilers(&raw_text, &entities(list)),
+        None => raw_text,
+    };
     let mut line: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

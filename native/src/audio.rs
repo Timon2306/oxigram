@@ -1173,6 +1173,7 @@ mod tests {
             peer_id: 1,
             sender_id: None,
             sender_name: String::new(),
+            sender_photo: None,
             date: 0,
             text: String::new(),
             kind: "voice".into(),

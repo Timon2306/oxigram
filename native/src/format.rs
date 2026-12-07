@@ -224,7 +224,8 @@ pub fn preview_text(text: &str) -> String {
 /// The dialog-list line for a message that just arrived.
 pub fn message_preview(message: &MessageRow) -> String {
     if !message.text.trim().is_empty() {
-        return message.text.lines().next().unwrap_or_default().to_owned();
+        let masked = oxigram_core::store::chats::mask_spoilers(&message.text, &message.entities);
+        return masked.lines().next().unwrap_or_default().to_owned();
     }
     format!("[{}]", message.kind)
 }

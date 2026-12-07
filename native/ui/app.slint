@@ -170,6 +170,19 @@ export struct FileItem {
     progress: float,
 }
 
+export struct PickerItem {
+    index: int,
+    label: string,
+    image: image,
+    ready: bool,
+    remote: bool,
+    requested: bool,
+}
+
+export struct PickerRow {
+    items: [PickerItem],
+}
+
 export struct MessageItem {
     id: int,
     text: string,
@@ -181,6 +194,15 @@ export struct MessageItem {
     // Shown above the first message of a run in groups
     sender: string,
     sender-color: color,
+    // Incoming messages in groups: 28px avatar column and avatar on the tail row
+    sender-slot: bool,
+    show-sender-avatar: bool,
+    sender-initial: string,
+    sender-avatar-color: color,
+    sender-photo: image,
+    has-sender-photo: bool,
+    has-spoiler: bool,
+    spoiler-revealed: bool,
     service: bool,
     // A date pill above the message when it starts a new day
     day: string,
@@ -1457,6 +1479,8 @@ component MessageView inherits VerticalLayout {
     callback open-discussion(int);
     callback react(int, string);
     callback want-emoji(string);
+    callback want-sender-avatar(int);
+    callback reveal-spoiler(int);
     // Selection mode: a click on the bubble picks it instead of acting.
     in property <bool> select-mode;
     callback pick(int);
@@ -1478,6 +1502,23 @@ component MessageView inherits VerticalLayout {
     }
     if !root.m.service && !root.m.hidden: HorizontalLayout {
         alignment: root.m.outgoing ? end : start;
+        spacing: 8px;
+        if root.m.sender-slot: VerticalLayout {
+            alignment: end;
+            width: 28px;
+            if root.m.show-sender-avatar: Avatar {
+                size: 28px;
+                initial: root.m.sender-initial;
+                tint: root.m.sender-avatar-color;
+                photo: root.m.sender-photo;
+                has-photo: root.m.has-sender-photo;
+                init => {
+                    if (!root.m.has-sender-photo) {
+                        root.want-sender-avatar(root.m.id);
+                    }
+                }
+            }
+        }
         bubble := Rectangle {
             property <bool> has-media: root.m.media-w > 0;
             // Stickers and round videos have no bubble at all.
@@ -1554,11 +1595,15 @@ component MessageView inherits VerticalLayout {
             TouchArea {
                 width: parent.width;
                 height: parent.height;
+                mouse-cursor: root.m.has-spoiler && !root.m.spoiler-revealed ? pointer : default;
                 pointer-event(event) => {
                     if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down && root.select-mode) {
                         root.pick(root.m.id);
                     } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down && !root.selecting) {
                         root.stop-select();
+                        if (root.m.has-spoiler && !root.m.spoiler-revealed) {
+                            root.reveal-spoiler(root.m.id);
+                        }
                     }
                     if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
                         root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -3183,6 +3228,35 @@ component SettingsPanel inherits Rectangle {
                         }
                     }
 
+                    Rectangle {
+                        height: 22px;
+                        about-bug-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.open-url("https://github.com/Timon2306/oxigram/issues");
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                StrokeIcon {
+                                    size: 15px;
+                                    stroke-width: 1.7px;
+                                    tint: about-bug-touch.has-hover ? Theme.accent : Theme.dim;
+                                    commands: "M8 7l2-2M16 7l-2-2M9 7h6a3 3 0 0 1 3 3v4a6 6 0 0 1-12 0v-4a3 3 0 0 1 3-3zM12 10v9M3 10h3M3 14h3M4 18l2-1M21 10h-3M21 14h-3M20 18l-2-1";
+                                }
+                            }
+                            Text {
+                                text: @tr("Found a bug?");
+                                color: about-bug-touch.has-hover ? Theme.accent : Theme.dim;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
 
                     // Updates: the check, then "Обновить" and "Что нового".
                     Rectangle {
@@ -3496,6 +3570,23 @@ export component AppWindow inherits Window {
     callback forward-filter(string);
     callback forward-pick(int);
 
+    // Pinned messages banner, group sender avatars and message spoilers
+    in property <string> pinned-title;
+    in property <string> pinned-text;
+    callback open-pinned();
+    callback want-sender-avatar(int);
+    callback reveal-spoiler(int);
+
+    // Emoji, sticker and saved GIF picker
+    in-out property <bool> picker-open;
+    in-out property <string> picker-tab: "emoji";
+    in property <[PickerRow]> picker-rows;
+    in property <string> picker-note;
+    callback picker-load(string);
+    callback picker-pick(int);
+    callback picker-append(string, string);
+    callback picker-thumb(int);
+
     // A short note at the bottom ("Текст скопирован")
     in property <string> toast;
 
@@ -3540,6 +3631,11 @@ export component AppWindow inherits Window {
     // Rust clears the composer after a send; on failure the text comes back.
     public function set-composer(text: string) {
         composer.text = text;
+    }
+    public function insert-picker-text(text: string, bytes: int) {
+        composer.text = text;
+        composer.set-selection-offsets(bytes, bytes);
+        composer.focus();
     }
     // To the end of the estimated content. The ListView estimates the total
     // height from the rows it has measured, so the estimate settles over a
@@ -4533,6 +4629,60 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // Pinned message bar: jumps and cycles through pinned messages on click.
+                if root.pinned-text != "": Rectangle {
+                    height: 46px;
+                    background: pinned-touch.has-hover ? Theme.hover : Theme.raised;
+                    pinned-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.open-pinned();
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            StrokeIcon {
+                                size: 18px;
+                                tint: Theme.accent;
+                                commands: "M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5";
+                            }
+                        }
+                        Rectangle {
+                            width: 2px;
+                            y: 8px;
+                            height: parent.height - 16px;
+                            background: Theme.accent;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 1px;
+                            Text {
+                                text: root.pinned-title;
+                                color: Theme.accent;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.pinned-text;
+                                color: Theme.text;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+
                 // The search bar (Ctrl+F or the magnifier) and its results.
                 Rectangle {
                     height: root.search-open ? 48px : 0px;
@@ -4817,6 +4967,12 @@ export component AppWindow inherits Window {
                                     want-emoji(id) => {
                                         root.want-emoji(id);
                                     }
+                                    want-sender-avatar(id) => {
+                                        root.want-sender-avatar(id);
+                                    }
+                                    reveal-spoiler(id) => {
+                                        root.reveal-spoiler(id);
+                                    }
                                     select-mode: root.select-mode;
                                     pick(id) => {
                                         root.pick-message(id);
@@ -4894,6 +5050,157 @@ export component AppWindow inherits Window {
                         text: root.chat-muted ? @tr("Unmute") : @tr("Mute");
                         color: Theme.accent;
                         font-weight: 600;
+                    }
+                }
+
+                // Emoji, stickers & saved GIFs picker above the composer.
+                if root.chat-can-post && root.picker-open: Rectangle {
+                    height: 230px;
+                    background: Theme.raised;
+                    property <length> picker-side: max(12px, (self.width - Theme.column) / 2 + 16px);
+                    Rectangle {
+                        y: 0;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    VerticalLayout {
+                        x: parent.picker-side;
+                        y: 6px;
+                        width: parent.width - 2 * parent.picker-side;
+                        height: parent.height - 12px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            height: 30px;
+                            spacing: 6px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 8px;
+                                background: root.picker-tab == "emoji" ? Theme.selected : picker-tab-emoji-touch.has-hover ? Theme.hover : transparent;
+                                picker-tab-emoji-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.picker-load("emoji");
+                                    }
+                                }
+                                Text {
+                                    text: @tr("Emoji");
+                                    color: root.picker-tab == "emoji" ? white : Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 8px;
+                                background: root.picker-tab == "stickers" ? Theme.selected : picker-tab-stickers-touch.has-hover ? Theme.hover : transparent;
+                                picker-tab-stickers-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.picker-load("stickers");
+                                    }
+                                }
+                                Text {
+                                    text: @tr("Stickers");
+                                    color: root.picker-tab == "stickers" ? white : Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 8px;
+                                background: root.picker-tab == "gifs" ? Theme.selected : picker-tab-gifs-touch.has-hover ? Theme.hover : transparent;
+                                picker-tab-gifs-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.picker-load("gifs");
+                                    }
+                                }
+                                Text {
+                                    text: @tr("GIFs");
+                                    color: root.picker-tab == "gifs" ? white : Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                width: 30px;
+                                border-radius: 15px;
+                                background: picker-close-touch.has-hover ? Theme.hover : transparent;
+                                picker-close-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.picker-open = false;
+                                    }
+                                }
+                                StrokeIcon {
+                                    size: 16px;
+                                    stroke-width: 2px;
+                                    commands: "M6 6l12 12M18 6L6 18";
+                                }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            if root.picker-note != "": Text {
+                                text: root.picker-note;
+                                color: Theme.dim;
+                                font-size: 13.5px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            ScrollView {
+                                width: parent.width;
+                                height: parent.height;
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    for p-row in root.picker-rows: HorizontalLayout {
+                                        spacing: 6px;
+                                        for p-item in p-row.items: Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 52px;
+                                            border-radius: 8px;
+                                            background: p-item-touch.has-hover ? Theme.hover : Theme.input;
+                                            p-item-touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    if (p-item.remote) {
+                                                        root.picker-pick(p-item.index);
+                                                    } else {
+                                                        root.picker-append(composer.text, p-item.label);
+                                                    }
+                                                }
+                                            }
+                                            if p-item.remote: Image {
+                                                width: 44px;
+                                                height: 44px;
+                                                image-fit: contain;
+                                                source: p-item.image;
+                                                visible: p-item.ready;
+                                                init => {
+                                                    if (!p-item.requested) {
+                                                        root.picker-thumb(p-item.index);
+                                                    }
+                                                }
+                                            }
+                                            if !p-item.ready: Text {
+                                                text: p-item.label;
+                                                font-size: p-item.remote ? 13px : 24px;
+                                                color: Theme.text;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -5040,6 +5347,33 @@ export component AppWindow inherits Window {
                                     changed text => {
                                         root.composer-changed(self.text);
                                     }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: end;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 20px;
+                                background: root.picker-open || emoji-btn-touch.has-hover ? Theme.hover : transparent;
+                                emoji-btn-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if (root.picker-open) {
+                                            root.picker-open = false;
+                                        } else {
+                                            root.picker-load(root.picker-tab);
+                                        }
+                                    }
+                                }
+                                StrokeIcon {
+                                    x: 8px;
+                                    y: 8px;
+                                    size: 24px;
+                                    tint: root.picker-open ? Theme.accent : Theme.dim;
+                                    commands: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01";
                                 }
                             }
                         }
@@ -5402,12 +5736,50 @@ export component AppWindow inherits Window {
 
             HorizontalLayout {
                 padding-left: 18px;
+                padding-right: 14px;
                 height: 40px;
                 Text {
                     text: "Oxigram " + root.version;
                     color: Theme.dim;
                     font-size: 12px;
                     vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: drawer-bug-row.preferred-width + 12px;
+                        height: 26px;
+                        border-radius: 6px;
+                        background: drawer-bug-touch.has-hover ? Theme.hover : transparent;
+                        drawer-bug-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.drawer-open = false;
+                                root.open-link("https://github.com/Timon2306/oxigram/issues");
+                            }
+                        }
+                        drawer-bug-row := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 5px;
+                            VerticalLayout {
+                                alignment: center;
+                                StrokeIcon {
+                                    size: 13px;
+                                    stroke-width: 1.7px;
+                                    tint: drawer-bug-touch.has-hover ? Theme.accent : Theme.dim;
+                                    commands: "M8 7l2-2M16 7l-2-2M9 7h6a3 3 0 0 1 3 3v4a6 6 0 0 1-12 0v-4a3 3 0 0 1 3-3zM12 10v9M3 10h3M3 14h3M4 18l2-1M21 10h-3M21 14h-3M20 18l-2-1";
+                                }
+                            }
+                            Text {
+                                text: @tr("Found a bug?");
+                                color: drawer-bug-touch.has-hover ? Theme.accent : Theme.dim;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
         }
