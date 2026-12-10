@@ -884,16 +884,17 @@ pub fn peer_summary(peer: Option<&Peer>) -> PeerSummary {
 }
 
 fn dialog_row(dialog: &Dialog) -> DialogRow {
-    let (unread, pinned, archived, read_outbox, unread_reactions, muted) = match &dialog.raw {
+    let (unread, pinned, archived, read_outbox, read_inbox, unread_reactions, muted) = match &dialog.raw {
         tl::enums::Dialog::Dialog(raw) => (
             raw.unread_count,
             raw.pinned,
             raw.folder_id == Some(ARCHIVE_FOLDER),
             raw.read_outbox_max_id,
+            raw.read_inbox_max_id,
             raw.unread_reactions_count,
             is_muted(&raw.notify_settings),
         ),
-        _ => (0, false, false, 0, 0, false),
+        _ => (0, false, false, 0, 0, 0, false),
     };
     let (contact, bot) = match dialog.peer() {
         Peer::User(user) => match &user.raw {
@@ -927,6 +928,7 @@ fn dialog_row(dialog: &Dialog) -> DialogRow {
         archived,
         photo_id: summary.photo_id,
         read_outbox,
+        read_inbox,
         unread_reactions,
         muted,
         contact,
