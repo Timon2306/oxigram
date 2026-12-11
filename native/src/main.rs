@@ -162,6 +162,9 @@ struct App {
     revealed_spoilers: HashSet<i32>,
     /// Visited chats for Mouse 4 / Mouse 5 back/forward navigation.
     nav_history: ChatHistory,
+    online: bool,
+    last_sync: std::time::Instant,
+    was_focused: bool,
 }
 
 #[derive(Default)]
@@ -345,6 +348,9 @@ fn main() {
             revealed_spoilers: HashSet::new(),
             nav_history: ChatHistory::default(),
             dialogs_epoch: 0,
+            online: true,
+            last_sync: std::time::Instant::now(),
+            was_focused: true,
         })
     });
     let bench = std::env::var_os("OXIGRAM_BENCH").is_some();
@@ -477,6 +483,27 @@ fn main() {
             ui.set_window_title(
                 format!("Oxigram{count} — {}", tr!("{} MB of RAM", info.bytes / (1024 * 1024))).into(),
             );
+        }
+        if ui.get_stage() == "ready" {
+            let focused = notify::is_focused();
+            let should_sync = with_app(|app| {
+                let regained = focused && !app.was_focused;
+                app.was_focused = focused;
+                let elapsed = app.last_sync.elapsed();
+                if !app.dialogs_loading
+                    && app.online
+                    && ((regained && elapsed >= Duration::from_secs(60)) || elapsed >= Duration::from_secs(600))
+                {
+                    app.last_sync = std::time::Instant::now();
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+            if should_sync {
+                sync_after_idle();
+            }
         }
     });
 
@@ -748,31 +775,75 @@ fn load_dialogs() {
             app.dialogs_loading = true;
         });
         run(async { chats::load_dialogs(tg(), true).await }, move |page| {
-            with_app(|app| {
-                if app.dialogs_epoch != epoch {
-                    return;
-                }
-                app.dialogs_loading = false;
-                match page {
-                    Ok(page) => {
-                        app.dialogs_done = page.done;
-                        // Fresh rows replace their cached copies; cached chats
-                        // further down stay until their page arrives.
-                        let fresh: HashSet<i64> = page.dialogs.iter().map(|d| d.id).collect();
-                        app.dialogs.retain(|d| !fresh.contains(&d.id));
-                        let mut rows = page.dialogs;
-                        rows.append(&mut app.dialogs);
-                        app.dialogs = rows;
-                        app.sort_dialogs();
-                        app.refresh_dialogs();
-                    }
-                    Err(err) => app.chat_error(&err),
-                }
-            });
+            merge_first_dialog_page(epoch, page);
             prefetch_top();
             more_dialogs();
         });
     });
+}
+
+fn merge_first_dialog_page(epoch: u64, page: Result<chats::DialogPage, oxigram_core::error::UiError>) {
+    with_app(|app| {
+        if app.dialogs_epoch != epoch {
+            return;
+        }
+        app.dialogs_loading = false;
+        match page {
+            Ok(page) => {
+                app.dialogs_done = page.done;
+                // Fresh rows replace their cached copies; cached chats
+                // further down stay until their page arrives.
+                let fresh: HashSet<i64> = page.dialogs.iter().map(|d| d.id).collect();
+                app.dialogs.retain(|d| !fresh.contains(&d.id));
+                let mut rows = page.dialogs;
+                rows.append(&mut app.dialogs);
+                app.dialogs = rows;
+                app.sort_dialogs();
+                app.refresh_dialogs();
+            }
+            Err(err) => app.chat_error(&err),
+        }
+    });
+}
+
+/// Refreshes the first page of dialogs and the open chat after a reconnect or
+/// long idle period so channel posts missed while away appear without restart.
+fn sync_after_idle() {
+    let Some((epoch, open_chat)) = with_app(|app| {
+        if app.dialogs_loading {
+            return None;
+        }
+        app.dialogs_loading = true;
+        app.last_sync = std::time::Instant::now();
+        let open = app
+            .chat
+            .filter(|_| !app.search.detached && !app.history_loading)
+            .map(|peer| (peer, app.generation));
+        Some((app.dialogs_epoch, open))
+    })
+    .flatten() else {
+        return;
+    };
+    run(async { chats::load_dialogs(tg(), true).await }, move |page| {
+        merge_first_dialog_page(epoch, page);
+    });
+    if let Some((peer, generation)) = open_chat {
+        run(async move { chats::history(tg(), peer, None, HISTORY_PAGE).await }, move |fresh| {
+            let Ok(mut rows) = fresh else { return };
+            with_app(|app| {
+                if app.chat != Some(peer) || app.generation != generation || app.search.detached {
+                    return;
+                }
+                rows.reverse();
+                let last_id = app.messages.last().map(|m| m.id).unwrap_or(0);
+                for row in rows {
+                    if row.id > last_id {
+                        app.add_message(row);
+                    }
+                }
+            });
+        });
+    }
 }
 
 /// Fills the SQLite cache with the first page of the top chats, one after
@@ -1692,6 +1763,7 @@ impl App {
 
     fn apply_events(&mut self, events: Vec<UiEvent>) {
         let mut read_now = None;
+        let mut reconnected = false;
         for event in events {
             match event {
                 UiEvent::Typing { peer_id, user_id, action } => {
@@ -1705,6 +1777,7 @@ impl App {
                     }
                 }
                 UiEvent::Message { message, peer } => {
+                    self.last_sync = std::time::Instant::now();
                     if let Some(sender) = message.sender_id {
                         self.typing.remove(message.peer_id, sender);
                     }
@@ -1813,6 +1886,10 @@ impl App {
                 }
                 UiEvent::Upload { token, bytes } => sending::progress(&token, bytes),
                 UiEvent::Connection { online } => {
+                    if !self.online && online {
+                        reconnected = true;
+                    }
+                    self.online = online;
                     if let Some(ui) = self.ui.upgrade() {
                         ui.set_online(online);
                     }
@@ -1824,6 +1901,9 @@ impl App {
         self.refresh_dialogs();
         if let Some(peer) = read_now {
             mark_read(peer);
+        }
+        if reconnected {
+            slint::Timer::single_shot(Duration::ZERO, sync_after_idle);
         }
     }
 }
