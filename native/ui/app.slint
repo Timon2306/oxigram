@@ -3475,6 +3475,8 @@ export component AppWindow inherits Window {
     callback pick-folder(int);
 
     // Unsent text of the open chat; Rust keeps it per chat
+    in-out property <length> composer-max-height: 140px;
+    in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
 
@@ -4613,7 +4615,7 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                         Rectangle {
-                                            x: parent.width * Player.volume - 5px;
+                                            x: (parent.width - 10px) * Player.volume;
                                             y: 4px;
                                             width: 10px;
                                             height: 10px;
@@ -4624,12 +4626,12 @@ export component AppWindow inherits Window {
                                             mouse-cursor: pointer;
                                             pointer-event(event) => {
                                                 if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
-                                                    Player.set-volume(clamp(self.mouse-x / self.width, 0, 1));
+                                                    Player.set-volume(clamp((self.mouse-x - 5px) / max(1px, self.width - 10px), 0, 1));
                                                 }
                                             }
                                             moved => {
                                                 if (self.pressed) {
-                                                    Player.set-volume(clamp(self.mouse-x / self.width, 0, 1));
+                                                    Player.set-volume(clamp((self.mouse-x - 5px) / max(1px, self.width - 10px), 0, 1));
                                                 }
                                             }
                                             scroll-event(event) => {
@@ -5361,11 +5363,13 @@ export component AppWindow inherits Window {
 
                         Rectangle {
                             horizontal-stretch: 1;
-                            height: max(40px, min(140px, composer.preferred-height + 20px));
+                            property <length> max-h: root.composer-expanded ? max(220px, root.height * 0.55) : root.composer-max-height;
+                            height: root.composer-expanded ? self.max-h : max(40px, min(self.max-h, composer.preferred-height + 20px));
                             border-radius: 20px;
                             background: Theme.input;
                             border-width: 1px;
                             border-color: composer.has-focus ? Theme.accent : transparent;
+                            clip: true;
                             if composer.text == "": Text {
                                 x: 14px;
                                 y: 10px;
@@ -5375,7 +5379,7 @@ export component AppWindow inherits Window {
                             FocusScope {
                                 x: 14px;
                                 y: 10px;
-                                width: parent.width - 28px;
+                                width: parent.width - 44px;
                                 height: parent.height - 20px;
                                 capture-key-pressed(event) => {
                                     if (event.text == Key.Return && !event.modifiers.shift) {
@@ -5384,16 +5388,76 @@ export component AppWindow inherits Window {
                                     }
                                     reject
                                 }
-                                composer := TextInput {
+                                composer-scroll := Flickable {
                                     width: parent.width;
                                     height: parent.height;
-                                    single-line: false;
-                                    wrap: word-wrap;
-                                    color: Theme.text;
-                                    selection-background-color: #4a7bb7;
-                                    changed text => {
-                                        root.composer-changed(self.text);
+                                    content-height: max(self.height, composer.preferred-height);
+                                    composer := TextInput {
+                                        width: composer-scroll.width;
+                                        height: max(composer-scroll.height, self.preferred-height);
+                                        single-line: false;
+                                        wrap: word-wrap;
+                                        color: Theme.text;
+                                        selection-background-color: #4a7bb7;
+                                        changed text => {
+                                            if (self.text == "") {
+                                                composer-scroll.content-y = 0px;
+                                            }
+                                            root.composer-changed(self.text);
+                                        }
+                                        cursor-position-changed(cursor-pos) => {
+                                            if (cursor-pos.y + 22px + composer-scroll.content-y > composer-scroll.height) {
+                                                composer-scroll.content-y = max(composer-scroll.height - composer-scroll.content-height, composer-scroll.height - (cursor-pos.y + 22px));
+                                            } else if (cursor-pos.y + composer-scroll.content-y < 0px) {
+                                                composer-scroll.content-y = min(0px, -cursor-pos.y);
+                                            }
+                                        }
                                     }
+                                }
+                            }
+                            // Drag the top edge to resize the composer height.
+                            TouchArea {
+                                x: 14px;
+                                y: 0px;
+                                width: parent.width - 42px;
+                                height: 6px;
+                                mouse-cursor: row-resize;
+                                property <length> drag-start-y;
+                                property <length> start-h;
+                                pointer-event(event) => {
+                                    if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                        root.composer-expanded = false;
+                                        self.drag-start-y = self.absolute-position.y + self.mouse-y;
+                                        self.start-h = parent.height;
+                                    }
+                                }
+                                moved => {
+                                    if (self.pressed) {
+                                        let dy = self.drag-start-y - (self.absolute-position.y + self.mouse-y);
+                                        root.composer-max-height = clamp(self.start-h + dy, 80px, max(220px, root.height * 0.6));
+                                    }
+                                }
+                            }
+                            composer-expand-btn := Rectangle {
+                                visible: composer.preferred-height + 20px > 90px || root.composer-expanded;
+                                x: parent.width - 30px;
+                                y: 7px;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: expand-touch.has-hover ? Theme.hover : transparent;
+                                expand-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.composer-expanded = !root.composer-expanded;
+                                    }
+                                }
+                                StrokeIcon {
+                                    x: 4px;
+                                    y: 4px;
+                                    size: 14px;
+                                    tint: Theme.dim;
+                                    commands: root.composer-expanded ? "M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" : "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7";
                                 }
                             }
                         }
