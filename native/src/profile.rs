@@ -203,6 +203,9 @@ fn lines(info: &PeerInfo) -> Vec<ProfileLine> {
     if let Some(link) = info.invite_link.as_deref().filter(|l| !l.is_empty()) {
         rows.push(line(link.to_owned(), &tr!("Invite link")));
     }
+    if !info.participants.is_empty() {
+        rows.push(line(info.participants.join("\n"), &tr!("Members")));
+    }
     rows
 }
 

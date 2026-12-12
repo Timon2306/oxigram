@@ -117,6 +117,9 @@ struct App {
     avatar_order: VecDeque<i64>,
     avatar_pending: HashSet<i64>,
     chat: Option<i64>,
+    /// When viewing a channel post's comments, the thread root message ID in
+    /// `chat` (the discussion group); `None` for normal chats.
+    thread: Option<i32>,
     /// The open chat's messages, oldest first, one per row of `message_model`.
     messages: Vec<MessageRow>,
     message_model: Rc<VecModel<MessageItem>>,
@@ -322,6 +325,7 @@ fn main() {
             avatar_order: VecDeque::new(),
             avatar_pending: HashSet::new(),
             chat: None,
+            thread: None,
             messages: Vec::new(),
             message_model,
             history_done: false,
@@ -1007,15 +1011,80 @@ fn open_chat(peer: i64) {
 }
 
 /// Opens a chat; with `target`, around that message instead of at the end.
-/// "12 comments" under a channel post: the discussion group, opened at the
-/// message that holds the thread.
+/// "12 comments" under a channel post: opens the post's comment thread
+/// via `messages.getReplies` instead of dumping into the whole discussion group.
 fn open_discussion(message_id: i32) {
     let Some(Some(peer)) = with_app(|app| app.chat) else { return };
     run(
         async move { oxigram_core::chats::discussion(tg(), peer, message_id).await },
-        |result| match result {
-            Ok((peer_id, id)) => open_chat_at(peer_id, Some(id)),
+        move |result| match result {
+            Ok((discussion_peer, thread_id)) => open_thread(peer, message_id, discussion_peer, thread_id),
             Err(err) => menus::toast(format::error(&err)),
+        },
+    );
+}
+
+fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id: i32) {
+    pictures::close_viewer();
+    let Some(generation) = with_app(|app| {
+        app.nav_history.visit(channel_peer, Some(post_id));
+        app.chat = Some(discussion_peer);
+        app.thread = Some(thread_id);
+        app.generation += 1;
+        app.messages.clear();
+        app.message_model.clear();
+        app.thumbs.clear();
+        app.replies.clear();
+        app.revealed_spoilers.clear();
+        app.selected.clear();
+        app.history_done = false;
+        app.history_loading = true;
+        app.compose = messages::Compose::None;
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_select_mode(false);
+            app.search.reset(&ui);
+            ui.set_bar_mode(SharedString::new());
+            ui.set_selecting_id(-1);
+            ui.set_chat_title(tr!("Comments").into());
+            ui.set_chat_initial(format::initial(&tr!("Comments")).into());
+            ui.set_chat_saved(false);
+            ui.set_chat_color(format::avatar_color(discussion_peer));
+            ui.set_chat_has_photo(false);
+            ui.set_chat_subtitle(SharedString::new());
+            ui.set_chat_error(SharedString::new());
+            ui.set_chat_can_post(true);
+            ui.set_chat_open(true);
+            ui.set_history_loading(true);
+            ui.invoke_set_composer(SharedString::new());
+            ui.invoke_scroll_to_bottom();
+            ui.invoke_focus_composer();
+        }
+        app.allowed = reactions::Allowed::Unknown;
+        app.generation
+    }) else {
+        return;
+    };
+    tg().ui.set_active_chat(Some(discussion_peer));
+    run(
+        async move { chats::replies(tg(), discussion_peer, thread_id, None, HISTORY_PAGE).await },
+        move |page| {
+            with_app(|app| {
+                if app.generation != generation {
+                    return;
+                }
+                app.history_loading = false;
+                match page {
+                    Ok(mut rows) => {
+                        app.history_done = rows.len() < HISTORY_PAGE;
+                        rows.reverse();
+                        app.set_messages(rows);
+                    }
+                    Err(err) => app.chat_error(&err),
+                }
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_history_loading(false);
+                }
+            });
         },
     );
 }
@@ -1080,6 +1149,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
             None
         };
         app.chat = Some(peer);
+        app.thread = None;
         app.generation += 1;
         app.messages.clear();
         app.message_model.clear();
@@ -1224,7 +1294,7 @@ fn mark_read(peer: i64) {
 }
 
 fn load_older() {
-    let Some(Some((peer, before, generation))) = with_app(|app| {
+    let Some(Some((peer, before, thread, generation))) = with_app(|app| {
         if app.history_loading || app.history_done {
             return None;
         }
@@ -1234,12 +1304,17 @@ fn load_older() {
         if let Some(ui) = app.ui.upgrade() {
             ui.set_history_loading(true);
         }
-        Some((peer, before, app.generation))
+        Some((peer, before, app.thread, app.generation))
     }) else {
         return;
     };
     run(
-        async move { chats::history(tg(), peer, Some(before), HISTORY_PAGE).await },
+        async move {
+            match thread {
+                Some(thread_id) => chats::replies(tg(), peer, thread_id, Some(before), HISTORY_PAGE).await,
+                None => chats::history(tg(), peer, Some(before), HISTORY_PAGE).await,
+            }
+        },
         move |page| {
             with_app(|app| {
                 if app.generation != generation {
@@ -1606,7 +1681,7 @@ impl App {
             media: label.into(),
             media_link: media_link.into(),
             buttons: buttons::rows(m),
-            comments_text: comments_text(m.comments).into(),
+            comments_text: comments_text(parts.iter().map(|p| p.comments).max().unwrap_or(0)).into(),
             track: track.kind,
             track_title: track.title.into(),
             track_total: track.total.into(),
@@ -1822,7 +1897,14 @@ impl App {
                     if open && !message.outgoing {
                         read_now = Some(message.peer_id);
                     }
-                    self.add_message(message);
+                    let in_thread = self.thread.is_some_and(|t| {
+                        self.chat == Some(message.peer_id)
+                            && message.reply_to_id != Some(t)
+                            && message.id != t
+                    });
+                    if !in_thread {
+                        self.add_message(message);
+                    }
                 }
                 UiEvent::Edited { message } => {
                     if let Some(dialog) = self
