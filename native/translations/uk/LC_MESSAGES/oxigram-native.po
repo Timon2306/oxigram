@@ -2181,3 +2181,18 @@ msgstr "Учасники"
 
 msgid "Comments"
 msgstr "Коментарі"
+
+msgid "Photos"
+msgstr "Фото"
+
+msgid "Videos"
+msgstr "Відео"
+
+msgid "Files"
+msgstr "Файли"
+
+msgid "Links"
+msgstr "Посилання"
+
+msgid "Voice"
+msgstr "Голосові"

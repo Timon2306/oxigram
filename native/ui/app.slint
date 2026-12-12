@@ -113,6 +113,19 @@ export struct ProfileLine {
     label: string,
 }
 
+export struct SharedTab {
+    kind: string,
+    label: string,
+    count: int,
+}
+
+export struct SharedItem {
+    id: int,
+    title: string,
+    subtitle: string,
+    kind: string,
+}
+
 // One picture inside a bubble (a whole single picture, or an album cell).
 // Geometry is in logical pixels at the natural size; the bubble scales it.
 export struct MediaCell {
@@ -3503,7 +3516,13 @@ export component AppWindow inherits Window {
     in property <bool> info-saved;
     in property <bool> info-can-mute;
     in property <[ProfileLine]> info-lines;
+    in property <[SharedTab]> info-media-tabs;
+    in-out property <string> info-media-kind;
+    in property <[SharedItem]> info-media-items;
+    in property <bool> info-media-loading;
     callback open-info();
+    callback info-media-tab(string);
+    callback info-media-open(int, string);
     // Wide windows keep the column beside the chat; narrow ones draw it over the chat
     property <length> info-width: min(340px, root.width);
     // (docked only while the chat beside it keeps 480 px: list 341 + chat + 340)
@@ -5707,6 +5726,84 @@ export component AppWindow inherits Window {
                         }
                         for line in root.info-lines: ProfileRow {
                             line: line;
+                        }
+                        if root.info-media-tabs.length > 0: Rectangle {
+                            height: 9px;
+                            Rectangle {
+                                y: 4px;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                        }
+                        if root.info-media-tabs.length > 0: Flickable {
+                            height: 36px;
+                            content-width: media-tabs-row.preferred-width;
+                            media-tabs-row := HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 6px;
+                                for tab in root.info-media-tabs: Rectangle {
+                                    height: 30px;
+                                    width: tab-txt.preferred-width + 20px;
+                                    y: 3px;
+                                    border-radius: 15px;
+                                    background: tab.kind == root.info-media-kind ? Theme.accent : tab-touch.has-hover ? Theme.hover : Theme.input;
+                                    tab-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.info-media-tab(tab.kind);
+                                        }
+                                    }
+                                    tab-txt := Text {
+                                        x: 10px;
+                                        width: self.preferred-width;
+                                        height: parent.height;
+                                        text: tab.label + " " + tab.count;
+                                        color: tab.kind == root.info-media-kind ? Theme.accent-text : Theme.text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                        if root.info-media-loading: Rectangle {
+                            height: 40px;
+                            Text {
+                                x: 20px;
+                                text: @tr("Loading…");
+                                color: Theme.dim;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        for item in root.info-media-items: Rectangle {
+                            height: 48px;
+                            background: shared-item-touch.has-hover ? Theme.hover : transparent;
+                            shared-item-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.info-media-open(item.id, item.kind);
+                                }
+                            }
+                            VerticalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: item.title;
+                                    color: Theme.text;
+                                    font-size: 14px;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.subtitle;
+                                    color: Theme.dim;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                }
+                            }
                         }
                         Rectangle {
                             height: 16px;
