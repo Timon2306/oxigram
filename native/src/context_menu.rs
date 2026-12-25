@@ -38,6 +38,8 @@ pub(crate) enum MenuTarget {
     Message(i32),
     /// The picture open in the viewer, by message ID.
     Viewer(i32),
+    /// A folder tab (1-based index; 0 is "All Chats").
+    Folder(i32),
 }
 
 pub(crate) fn entry(id: &str, label: &str, icon: &str) -> MenuEntry {
@@ -168,6 +170,7 @@ pub fn wire(ui: &AppWindow) {
             Some(MenuTarget::Message(message)) if id.starts_with("link-") => crate::links::copy_link(message, id.as_str()),
             Some(MenuTarget::Message(message)) => messages::message_action(message, id),
             Some(MenuTarget::Viewer(message)) => crate::pictures::viewer_action(message, id.as_str()),
+            Some(MenuTarget::Folder(index)) => crate::folders::menu_action(index, id.as_str()),
             None => {}
         }
     });

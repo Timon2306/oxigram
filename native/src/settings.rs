@@ -78,6 +78,9 @@ pub struct Settings {
     /// Custom UI scale set by Ctrl+wheel; `None` uses `text_size`.
     #[serde(rename = "uiScale")]
     pub ui_scale: Option<f32>,
+    /// Single-column compact layout for small screens and handhelds.
+    #[serde(rename = "compactMode")]
+    pub compact_mode: bool,
 }
 
 impl Default for Settings {
@@ -101,6 +104,7 @@ impl Default for Settings {
             player_volume: 1.0,
             player_repeat: "off".to_owned(),
             ui_scale: None,
+            compact_mode: false,
         }
     }
 }
@@ -144,6 +148,7 @@ impl Settings {
             "autostart" => &mut self.autostart,
             "lightTheme" => &mut self.light_theme,
             "autoUpdate" => &mut self.auto_update,
+            "compactMode" => &mut self.compact_mode,
             _ => return None,
         })
     }
@@ -163,6 +168,7 @@ impl Settings {
             ("autostart", tr!("Start with the system"), tr!("Oxigram starts when you sign in to the system and waits in the tray; the window does not open.")),
             ("lightTheme", tr!("Light theme"), tr!("A light look instead of the dark one.")),
             ("autoUpdate", tr!("Check for updates automatically"), tr!("Once a day, one request to GitHub, through the proxy if one is set.")),
+            ("compactMode", tr!("Compact mode"), tr!("Single-column layout: shows either the chat list or the open chat. Good for small screens and handhelds.")),
         ];
         rows.into_iter()
             .map(|(key, title, note)| SaverOption {
@@ -182,7 +188,7 @@ impl Settings {
 fn group(key: &str) -> &'static str {
     match key {
         "muteAll" => "notifications",
-        "gpuRender" | "autostart" | "lightTheme" | "autoUpdate" => "general",
+        "gpuRender" | "autostart" | "lightTheme" | "autoUpdate" | "compactMode" => "general",
         _ => "data",
     }
 }
@@ -251,6 +257,11 @@ pub fn wire(window: &AppWindow) {
                     apply_look(&ui);
                 }
             }
+            "compactMode" => {
+                if let Some(ui) = ui() {
+                    ui.set_compact_mode(on);
+                }
+            }
             // Custom emoji reactions: pictures, or one ✨ for all of them.
             "customEmoji" => {
                 with_app(|app| {
@@ -289,8 +300,8 @@ fn size_label(size: &str) -> String {
 /// Puts the theme and the text size from the settings on screen.
 pub fn apply_look(ui: &AppWindow) {
     use slint::ComponentHandle;
-    let Some((light, size, ui_scale)) =
-        with_app(|app| (app.settings.light_theme, app.settings.text_size.clone(), app.settings.ui_scale))
+    let Some((light, size, ui_scale, compact)) =
+        with_app(|app| (app.settings.light_theme, app.settings.text_size.clone(), app.settings.ui_scale, app.settings.compact_mode))
     else {
         return;
     };
@@ -298,6 +309,7 @@ pub fn apply_look(ui: &AppWindow) {
     theme.set_light(light);
     theme.set_scale(ui_scale.unwrap_or_else(|| scale(&size)));
     ui.set_text_size_label(size_label(&size).into());
+    ui.set_compact_mode(compact);
 }
 
 /// Adjusts the interface scale with Ctrl+wheel over the chat or chat list.

@@ -2250,3 +2250,18 @@ msgstr "Без этого стикеры не скачиваются и отоб
 
 msgid "Select a chat to start messaging"
 msgstr "Выберите чат, чтобы начать переписку"
+
+msgid "Compact mode"
+msgstr "Компактный режим"
+
+msgid "Single-column layout: shows either the chat list or the open chat. Good for small screens and handhelds."
+msgstr "Одна колонка: показывает либо список чатов, либо открытый чат. Удобно для маленьких экранов и портативок."
+
+msgid "Move left"
+msgstr "Сдвинуть влево"
+
+msgid "Move right"
+msgstr "Сдвинуть вправо"
+
+msgid "Reset order"
+msgstr "Сбросить порядок"

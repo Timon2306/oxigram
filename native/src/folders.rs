@@ -12,15 +12,48 @@ use slint::{ModelRc, VecModel};
 use crate::{AppWindow, FolderTab, run, tg, ui, with_app};
 
 const FILE: &str = "native-folder";
+const ORDER_FILE: &str = "native-folder-order.json";
 
 struct State {
     list: Vec<Folder>,
+    /// Original server order so "Reset order" can restore it.
+    server_order: Vec<i32>,
     /// 0 is "Все чаты".
     active: i32,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { list: Vec::new(), active: load_active() });
+    static STATE: RefCell<State> = RefCell::new(State { list: Vec::new(), server_order: Vec::new(), active: load_active() });
+}
+
+fn load_order() -> Vec<i32> {
+    crate::settings::dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join(ORDER_FILE)).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_order(ids: &[i32]) {
+    if let Some(dir) = crate::settings::dir()
+        && let Ok(text) = serde_json::to_string(ids)
+    {
+        let _ = std::fs::write(dir.join(ORDER_FILE), text);
+    }
+}
+
+fn clear_order() {
+    if let Some(dir) = crate::settings::dir() {
+        let _ = std::fs::remove_file(dir.join(ORDER_FILE));
+    }
+}
+
+/// Reorders `folders` so IDs listed in `order` come first in that order.
+/// Any folders not present in `order` keep their original relative order after.
+pub fn apply_order(folders: &mut Vec<Folder>, order: &[i32]) {
+    if order.is_empty() {
+        return;
+    }
+    folders.sort_by_key(|f| order.iter().position(|&id| id == f.id).unwrap_or(usize::MAX));
 }
 
 fn load_active() -> i32 {
@@ -116,15 +149,59 @@ pub fn refresh_tabs(ui: &AppWindow, dialogs: &[DialogRow]) {
 pub fn load() {
     let me = with_app(|app| app.me_id).unwrap_or(0);
     run(async move { chats::folders(tg(), me).await }, |found| {
-        let Ok(list) = found else { return };
-        STATE.with(|state| state.borrow_mut().list = list);
+        let Ok(mut list) = found else { return };
+        let server_order: Vec<i32> = list.iter().map(|f| f.id).collect();
+        apply_order(&mut list, &load_order());
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.server_order = server_order;
+            state.list = list;
+        });
         with_app(|app| app.refresh_dialogs());
     });
 }
 
 /// Forgets everything (sign-out).
 pub fn clear() {
-    STATE.with(|state| state.borrow_mut().list.clear());
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.list.clear();
+        state.server_order.clear();
+    });
+}
+
+pub(crate) fn menu_action(index: i32, action: &str) {
+    let changed = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let pos = usize::try_from(index.saturating_sub(1)).ok()?;
+        if pos >= state.list.len() {
+            return None;
+        }
+        match action {
+            "folder-left" if pos > 0 => {
+                state.list.swap(pos - 1, pos);
+                let ids: Vec<i32> = state.list.iter().map(|f| f.id).collect();
+                save_order(&ids);
+                Some(())
+            }
+            "folder-right" if pos + 1 < state.list.len() => {
+                state.list.swap(pos, pos + 1);
+                let ids: Vec<i32> = state.list.iter().map(|f| f.id).collect();
+                save_order(&ids);
+                Some(())
+            }
+            "folder-reset" => {
+                let server = state.server_order.clone();
+                apply_order(&mut state.list, &server);
+                clear_order();
+                Some(())
+            }
+            _ => None,
+        }
+    });
+    if changed.is_some() {
+        with_app(|app| app.refresh_dialogs());
+    }
 }
 
 pub fn wire(window: &AppWindow) {
@@ -146,11 +223,41 @@ pub fn wire(window: &AppWindow) {
             }
         }
     });
+    window.on_folder_menu(|index, x, y| {
+        if index <= 0 {
+            return;
+        }
+        let Some((pos, len)) = STATE.with(|state| {
+            let list = &state.borrow().list;
+            let pos = usize::try_from(index - 1).ok()?;
+            (pos < list.len()).then_some((pos, list.len()))
+        }) else {
+            return;
+        };
+        let mut items = Vec::new();
+        if pos > 0 {
+            items.push(crate::context_menu::entry("folder-left", &tr!("Move left"), "M15 5l-7 7 7 7"));
+        }
+        if pos + 1 < len {
+            items.push(crate::context_menu::entry("folder-right", &tr!("Move right"), "M9 5l7 7-7 7"));
+        }
+        items.push(crate::context_menu::entry("folder-reset", &tr!("Reset order"), "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"));
+        crate::context_menu::show(items, crate::context_menu::MenuTarget::Folder(index), x, y);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorders_folders_and_keeps_unknown_after() {
+        let mk = |id: i32| Folder { id, ..folder() };
+        let mut list = vec![mk(1), mk(2), mk(3), mk(4)];
+        apply_order(&mut list, &[3, 1]);
+        let ids: Vec<i32> = list.iter().map(|f| f.id).collect();
+        assert_eq!(ids, vec![3, 1, 2, 4]);
+    }
 
     fn folder() -> Folder {
         Folder {

@@ -698,6 +698,7 @@ component ArchiveRow inherits Rectangle {
 component FolderTabs inherits Rectangle {
     in property <[FolderTab]> tabs;
     callback pick(int);
+    callback context(int, length, length);
     height: max(40px, 40px * Theme.scale);
     clip: true;
     function scroll(dy: length) {
@@ -725,6 +726,11 @@ component FolderTabs inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => {
                         root.pick(index);
+                    }
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down && index > 0) {
+                            root.context(index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
                     }
                     scroll-event(event) => {
                         root.scroll(event.delta-y + event.delta-x);
@@ -3500,7 +3506,9 @@ export component AppWindow inherits Window {
     in property <[FolderTab]> folder-tabs;
     // The list shows the main chats (the archive row belongs to it)
     in property <bool> folder-all: true;
+    in-out property <bool> compact-mode: false;
     callback pick-folder(int);
+    callback folder-menu(int, length, length);
 
     // Unsent text of the open chat; Rust keeps it per chat
     in-out property <length> composer-max-height: 140px;
@@ -4110,7 +4118,10 @@ export component AppWindow inherits Window {
 
         // ---- Left pane: search and chats
         Rectangle {
-            width: 340px;
+            visible: !root.compact-mode || !root.chat-open;
+            horizontal-stretch: root.compact-mode ? 1 : 0;
+            min-width: root.compact-mode ? 0px : 340px;
+            max-width: root.compact-mode ? 100000px : 340px;
             background: Theme.raised;
             VerticalLayout {
                 HorizontalLayout {
@@ -4239,6 +4250,9 @@ export component AppWindow inherits Window {
                     tabs: root.folder-tabs;
                     pick(index) => {
                         root.pick-folder(index);
+                    }
+                    context(index, x, y) => {
+                        root.folder-menu(index, x, y);
                     }
                 }
                 if root.archived-count > 0 && !root.show-archive && root.folder-all && search.text == "": ArchiveRow {
@@ -4372,12 +4386,14 @@ export component AppWindow inherits Window {
         }
 
         Rectangle {
+            visible: !root.compact-mode;
             width: 1px;
             background: Theme.border;
         }
 
         // ---- Right pane: the open chat
         Rectangle {
+            visible: !root.compact-mode || root.chat-open;
             horizontal-stretch: 1;
             // Whatever the chat holds, it never pushes the window wider than
             // it is (that shoved the chat list off the left edge).
@@ -4442,9 +4458,29 @@ export component AppWindow inherits Window {
                         }
                     }
                     HorizontalLayout {
-                        padding-left: 14px;
+                        padding-left: root.compact-mode ? 6px : 14px;
                         padding-right: 14px;
                         spacing: 10px;
+                        if root.compact-mode: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 17px;
+                                background: compact-back-touch.has-hover ? Theme.hover : transparent;
+                                compact-back-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.close-chat();
+                                    }
+                                }
+                                StrokeIcon {
+                                    size: 18px;
+                                    stroke-width: 2px;
+                                    commands: "M15 5l-7 7 7 7";
+                                }
+                            }
+                        }
                         VerticalLayout {
                             alignment: center;
                             Avatar {
