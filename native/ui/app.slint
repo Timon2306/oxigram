@@ -512,7 +512,14 @@ component DialogRow inherits Rectangle {
     callback context(length, length);
     callback zoom(length);
     height: max(66px, 66px * Theme.scale);
-    background: root.item.active ? Theme.active : touch.has-hover ? Theme.hover : transparent;
+    Rectangle {
+        x: 6px;
+        y: 1px;
+        width: parent.width - 12px;
+        height: parent.height - 2px;
+        border-radius: 10px;
+        background: root.item.active ? Theme.active : touch.has-hover ? Theme.hover : transparent;
+    }
     touch := TouchArea {
         clicked => {
             root.clicked();
@@ -535,8 +542,8 @@ component DialogRow inherits Rectangle {
     property <color> soft: root.item.active ? #ffffffbf : Theme.dim;
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 14px;
+        padding-right: 14px;
         spacing: 12px;
         VerticalLayout {
             alignment: center;
@@ -989,12 +996,14 @@ component ContactsWindow inherits Rectangle {
 component Pill inherits Rectangle {
     in property <string> text;
     background: Theme.pill;
-    border-radius: 13px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: #ffffff14;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: 3px;
-        padding-bottom: 3px;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 5px;
+        padding-bottom: 5px;
         Text {
             text: root.text;
             color: #e3eaf1;
@@ -3409,8 +3418,9 @@ export component AppWindow inherits Window {
     callback passcode-disable(string);
     callback cycle-auto-lock();
     callback lock-now();
-    // A newer release ("0.3.1"), the check's state, the download's progress
+    // A newer release ("0.3.1"), its urgency ("patch", "major", "critical"), the check's state, the download's progress
     in property <string> update-version;
+    in property <string> update-level: "patch";
     in property <string> update-status;
     in-out property <bool> update-busy;
     in property <float> update-progress;
@@ -4140,10 +4150,16 @@ export component AppWindow inherits Window {
                     if !root.show-archive && root.update-version != "": VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: update-label.preferred-width + 14px;
-                            height: 22px;
-                            border-radius: 11px;
-                            background: update-touch.has-hover ? #2b5278 : #2b527888;
+                            width: update-label.preferred-width + 16px;
+                            height: 24px;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: root.update-level == "critical" ? #e5534b88 : root.update-level == "major" ? #3fb95077 : #5ea5e844;
+                            background: root.update-level == "critical"
+                                ? (update-touch.has-hover ? #e5534b55 : #e5534b33)
+                                : root.update-level == "major"
+                                    ? (update-touch.has-hover ? #3fb9504d : #3fb9502b)
+                                    : (update-touch.has-hover ? #2b5278 : #2b527888);
                             update-touch := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {
@@ -4152,7 +4168,7 @@ export component AppWindow inherits Window {
                             }
                             update-label := Text {
                                 text: "↑ " + root.update-version;
-                                color: Theme.accent;
+                                color: root.update-level == "critical" ? #ff7b72 : root.update-level == "major" ? #56d364 : Theme.accent;
                                 font-size: 12px;
                                 font-weight: 600;
                                 horizontal-alignment: center;
@@ -4385,7 +4401,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     alignment: center;
                     Pill {
-                        text: @tr("Select a chat");
+                        text: @tr("Select a chat to start messaging");
                     }
                 }
             }

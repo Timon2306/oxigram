@@ -86,6 +86,7 @@ fn check(manual: bool) {
             match result {
                 Ok(Some(release)) => {
                     ui.set_update_version(release.version.clone().into());
+                    ui.set_update_level(release.level.clone().into());
                     ui.set_update_status(tr!("Version {} is available", release.version).into());
                     FOUND.with(|f| *f.borrow_mut() = Some(release));
                 }

@@ -39,6 +39,8 @@ pub struct Release {
     pub asset: Option<Asset>,
     /// The URL of SHA256SUMS.txt, when the release has it.
     pub sums: Option<String>,
+    /// Update urgency: "patch", "major", or "critical".
+    pub level: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +54,10 @@ pub struct Asset {
 struct RawRelease {
     tag_name: String,
     html_url: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    body: String,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -90,6 +96,23 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
+/// Classifies how urgent an update is for the header badge colour:
+/// - `"critical"`: release title or notes mention `[critical]`, `[security]`, or `[hotfix]`
+/// - `"major"`: major or minor version increased (e.g. `0.4.9` -> `0.5.0`)
+/// - `"patch"`: patch bump only (e.g. `0.4.8` -> `0.4.9`)
+pub fn importance(latest: &str, current: &str, name: &str, body: &str) -> &'static str {
+    let text = format!("{name}\n{body}").to_lowercase();
+    if text.contains("[critical]") || text.contains("[security]") || text.contains("[hotfix]") {
+        return "critical";
+    }
+    if let (Some(l), Some(c)) = (parse_version(latest), parse_version(current)) {
+        if l.0 > c.0 || l.1 > c.1 {
+            return "major";
+        }
+    }
+    "patch"
+}
+
 /// The installer for this system among the release's files:
 /// oxigram-{windows-x64,windows-x86,windows-arm64}-…-setup.exe,
 /// oxigram-macos-{apple-silicon,intel}-….dmg, oxigram-linux-x64-….AppImage
@@ -121,11 +144,13 @@ pub fn platform() -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn release_from(raw: RawRelease, platform: Option<(&str, &str)>) -> Option<Release> {
+fn release_from(raw: RawRelease, platform: Option<(&str, &str)>, current: &str) -> Option<Release> {
     if raw.draft || raw.prerelease {
         return None;
     }
     let version = parse_version(&raw.tag_name)?;
+    let ver_str = format!("{}.{}.{}", version.0, version.1, version.2);
+    let level = importance(&ver_str, current, &raw.name, &raw.body).to_owned();
     let asset = platform.and_then(|(prefix, suffix)| {
         let name = pick_asset(raw.assets.iter().map(|a| a.name.as_str()), prefix, suffix)?;
         let found = raw.assets.iter().find(|a| a.name == name)?;
@@ -133,10 +158,11 @@ fn release_from(raw: RawRelease, platform: Option<(&str, &str)>) -> Option<Relea
     });
     let sums = raw.assets.iter().find(|a| a.name == SUMS).map(|a| a.browser_download_url.clone());
     Some(Release {
-        version: format!("{}.{}.{}", version.0, version.1, version.2),
+        version: ver_str,
         page: raw.html_url,
         asset,
         sums,
+        level,
     })
 }
 
@@ -146,7 +172,7 @@ pub async fn check(proxy: &ProxyConfig, current: &str) -> Result<Option<Release>
         .await
         .map_err(|_| UiError::new("UPDATE_TIMEOUT", "GitHub did not answer in time"))??;
     let raw: RawRelease = serde_json::from_slice(&body).map_err(|e| UiError::new("UPDATE_FAILED", e.to_string()))?;
-    Ok(release_from(raw, platform()).filter(|r| is_newer(&r.version, current)))
+    Ok(release_from(raw, platform(), current).filter(|r| is_newer(&r.version, current)))
 }
 
 /// Downloads the release's installer into `dir`, reporting bytes so far,
@@ -415,6 +441,8 @@ mod tests {
         let raw = RawRelease {
             tag_name: "v0.3.1".into(),
             html_url: "https://github.com/x/releases/tag/v0.3.1".into(),
+            name: String::new(),
+            body: String::new(),
             draft: false,
             prerelease: false,
             assets: vec![
@@ -423,16 +451,34 @@ mod tests {
                 RawAsset { name: "SHA256SUMS.txt".into(), browser_download_url: "https://a/sums".into(), size: 3 },
             ],
         };
-        let release = release_from(raw, Some(("oxigram-windows-x64-", "-setup.exe"))).unwrap();
+        let release = release_from(raw, Some(("oxigram-windows-x64-", "-setup.exe")), "0.3.0").unwrap();
         assert_eq!(release.version, "0.3.1");
+        assert_eq!(release.level, "patch");
         assert_eq!(release.asset.unwrap().url, "https://a/x64");
         assert_eq!(release.sums.as_deref(), Some("https://a/sums"));
     }
 
     #[test]
     fn prereleases_are_not_offered() {
-        let raw = RawRelease { tag_name: "v9.0.0".into(), html_url: String::new(), draft: false, prerelease: true, assets: vec![] };
-        assert_eq!(release_from(raw, None), None);
+        let raw = RawRelease {
+            tag_name: "v9.0.0".into(),
+            html_url: String::new(),
+            name: String::new(),
+            body: String::new(),
+            draft: false,
+            prerelease: true,
+            assets: vec![],
+        };
+        assert_eq!(release_from(raw, None, "0.4.0"), None);
+    }
+
+    #[test]
+    fn importance_levels() {
+        assert_eq!(importance("0.4.9", "0.4.8", "v0.4.9", "Minor fix"), "patch");
+        assert_eq!(importance("0.5.0", "0.4.9", "v0.5.0", "New features"), "major");
+        assert_eq!(importance("1.0.0", "0.5.0", "v1.0.0", ""), "major");
+        assert_eq!(importance("0.4.9", "0.4.8", "v0.4.9", "[security] fix crash"), "critical");
+        assert_eq!(importance("0.4.9", "0.4.8", "[CRITICAL] hotfix", ""), "critical");
     }
 
     #[test]
