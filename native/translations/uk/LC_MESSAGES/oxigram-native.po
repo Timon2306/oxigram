@@ -2241,3 +2241,9 @@ msgstr "Продовжити з минулого експорту (лише но
 
 msgid "Menu"
 msgstr "Меню"
+
+msgid "Load stickers"
+msgstr "Завантажувати стікери"
+
+msgid "Without this, stickers are not downloaded and show as a text placeholder."
+msgstr "Без цього стікери не завантажуються і відображаються текстовою заглушкою."

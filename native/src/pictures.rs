@@ -460,6 +460,9 @@ fn request(id: i32) {
         let parts: Vec<&MessageRow> = app.messages[range].iter().collect();
         let wide = app.chat_kind() == "channel";
         let layout = layout(&parts, wide)?;
+        if layout.sticker && !app.settings.load_stickers {
+            return None;
+        }
         let cell = layout.cells.iter().find(|c| c.id == id)?;
         let mut scale = app.ui.upgrade().map_or(1.0, |ui| ui.window().scale_factor());
         if wide && !layout.sticker && !layout.round {

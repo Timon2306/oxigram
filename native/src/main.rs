@@ -1625,7 +1625,9 @@ impl App {
         }
         let parts: Vec<&MessageRow> = self.messages[album.clone()].iter().collect();
         let wide = self.chat_kind() == "channel";
-        let media = pictures::layout(&parts, wide);
+        let sticker_blocked = !self.settings.load_stickers;
+        let media = pictures::layout(&parts, wide)
+            .filter(|l| !(sticker_blocked && l.sticker));
         let m = &self.messages[index];
         let prev = index.checked_sub(1).map(|i| &self.messages[i]);
         let next = self.messages.get(album.end);
@@ -1658,7 +1660,11 @@ impl App {
         // A label only for what is not drawn as a picture (files, voice…).
         let label = parts
             .iter()
-            .find(|p| !pictures::has_picture(p) && !audio::is_track(p) && !files::is_file(p))
+            .find(|p| {
+                (!pictures::has_picture(p) || (sticker_blocked && p.kind == "sticker"))
+                    && !audio::is_track(p)
+                    && !files::is_file(p)
+            })
             .and_then(|p| format::kind_label(&p.kind))
             .unwrap_or_default();
         // What Oxigram cannot draw (paid posts, stories, giveaways…): say so,

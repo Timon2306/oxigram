@@ -38,6 +38,8 @@ pub struct Settings {
     pub autoload_images: bool,
     #[serde(rename = "autoplayGifs")]
     pub autoplay_gifs: bool,
+    #[serde(rename = "loadStickers")]
+    pub load_stickers: bool,
     #[serde(rename = "customEmoji")]
     pub custom_emoji: bool,
     #[serde(rename = "prefetchChats")]
@@ -84,6 +86,7 @@ impl Default for Settings {
             avatars: true,
             autoload_images: true,
             autoplay_gifs: true,
+            load_stickers: true,
             custom_emoji: false,
             prefetch_chats: true,
             gpu_render: false,
@@ -133,6 +136,7 @@ impl Settings {
             "avatars" => &mut self.avatars,
             "autoloadImages" => &mut self.autoload_images,
             "autoplayGifs" => &mut self.autoplay_gifs,
+            "loadStickers" => &mut self.load_stickers,
             "customEmoji" => &mut self.custom_emoji,
             "prefetchChats" => &mut self.prefetch_chats,
             "gpuRender" => &mut self.gpu_render,
@@ -151,6 +155,7 @@ impl Settings {
             ("avatars", tr!("Profile pictures"), tr!("Without them, a coloured circle with a letter.")),
             ("autoloadImages", tr!("Load images automatically"), tr!("Without this, an image or a video preview loads on click. Works together with pictures.")),
             ("autoplayGifs", tr!("Play GIFs and stickers"), tr!("Without this, they stay still until you open them. Works together with pictures.")),
+            ("loadStickers", tr!("Load stickers"), tr!("Without this, stickers are not downloaded and show as a text placeholder.")),
             ("customEmoji", tr!("Custom emoji in reactions"), tr!("The pictures of such reactions; click to add the same one. Without this, a single ✨ with the total count. Works together with reactions.")),
             ("prefetchChats", tr!("Preload top chats"), tr!("The top ten chats open at once, without waiting for the network.")),
             ("gpuRender", tr!("GPU rendering"), tr!("Smoother scrolling and colour emoji, but the OpenGL driver adds about 75 MB of RAM. Applies after a restart.")),
@@ -256,7 +261,7 @@ pub fn wire(window: &AppWindow) {
                 });
             }
             // Cells waiting for a click start loading, or the other way round.
-            "autoloadImages" => {
+            "autoloadImages" | "loadStickers" => {
                 with_app(|app| app.refresh_all_rows());
             }
             _ => {}
