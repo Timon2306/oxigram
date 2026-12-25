@@ -2265,3 +2265,27 @@ msgstr "Сдвинуть вправо"
 
 msgid "Reset order"
 msgstr "Сбросить порядок"
+
+msgid "Open poll"
+msgstr "Открыть опрос"
+
+msgid "Poll closed"
+msgstr "Опрос завершён"
+
+msgid "Quiz"
+msgstr "Викторина"
+
+msgid "Multiple choice"
+msgstr "Несколько вариантов"
+
+msgid "{} votes"
+msgstr "{} голосов"
+
+msgid "No votes yet"
+msgstr "Пока нет голосов"
+
+msgid "Could not load poll"
+msgstr "Не удалось загрузить опрос"
+
+msgid "Close"
+msgstr "Закрыть"

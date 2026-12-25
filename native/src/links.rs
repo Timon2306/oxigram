@@ -224,6 +224,12 @@ fn open(target: &str) {
         if let Ok(id) = id.parse::<i64>() {
             crate::open_chat(id);
         }
+    } else if let Some(rest) = target.strip_prefix("oxi-poll:") {
+        if let Some((peer, msg_id)) = rest.split_once(':')
+            && let (Ok(peer), Ok(msg_id)) = (peer.parse::<i64>(), msg_id.parse::<i32>())
+        {
+            crate::polls::open(peer, msg_id);
+        }
     } else if let Some(tag) = target.strip_prefix("oxi-tag:") {
         // As in Telegram Desktop: the hashtag is searched in this chat.
         if let Some(ui) = ui() {

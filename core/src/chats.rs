@@ -747,6 +747,89 @@ pub struct BotCommandInfo {
     pub description: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PollOptionView {
+    pub option: Vec<u8>,
+    pub text: String,
+    pub voters: i32,
+    pub chosen: bool,
+    pub correct: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PollView {
+    pub id: i64,
+    pub question: String,
+    pub closed: bool,
+    pub quiz: bool,
+    pub multiple_choice: bool,
+    pub total_voters: i32,
+    pub options: Vec<PollOptionView>,
+}
+
+/// Loads the poll attached to `msg_id` in `peer_id`.
+pub async fn get_poll(tg: &Telegram, peer_id: i64, msg_id: i32) -> Result<Option<PollView>, UiError> {
+    let handles = tg.handles().await?;
+    let peer_ref = resolve_peer(&handles, peer_id).await?;
+    let found = handles.client.get_messages_by_id(peer_ref, &[msg_id]).await?;
+    let Some(Some(message)) = found.into_iter().next() else {
+        return Ok(None);
+    };
+    let tl::enums::Message::Message(raw) = message.raw else {
+        return Ok(None);
+    };
+    let Some(tl::enums::MessageMedia::Poll(media)) = raw.media else {
+        return Ok(None);
+    };
+    let tl::enums::Poll::Poll(poll) = media.poll;
+    let tl::enums::PollResults::Results(results) = media.results;
+    let tl::enums::TextWithEntities::Entities(question) = poll.question;
+    let result_rows = results.results.unwrap_or_default();
+    let options = poll
+        .answers
+        .into_iter()
+        .filter_map(|item| {
+            let tl::enums::PollAnswer::Answer(ans) = item else {
+                return None;
+            };
+            let tl::enums::TextWithEntities::Entities(text) = ans.text;
+            let matched = result_rows.iter().find_map(|r| match r {
+                tl::enums::PollAnswerVoters::Voters(v) if v.option == ans.option => Some(v),
+                _ => None,
+            });
+            Some(PollOptionView {
+                option: ans.option,
+                text: text.text,
+                voters: matched.and_then(|v| v.voters).unwrap_or(0),
+                chosen: matched.is_some_and(|v| v.chosen),
+                correct: matched.is_some_and(|v| v.correct),
+            })
+        })
+        .collect();
+    Ok(Some(PollView {
+        id: poll.id,
+        question: question.text,
+        closed: poll.closed,
+        quiz: poll.quiz,
+        multiple_choice: poll.multiple_choice,
+        total_voters: results.total_voters.unwrap_or(0),
+        options,
+    }))
+}
+
+/// Casts or updates the user's vote in a poll.
+pub async fn send_vote(tg: &Telegram, peer_id: i64, msg_id: i32, options: Vec<Vec<u8>>) -> Result<(), UiError> {
+    let handles = tg.handles().await?;
+    let peer_ref = resolve_peer(&handles, peer_id).await?;
+    let req = tl::functions::messages::SendVote {
+        peer: (&peer_ref).into(),
+        msg_id,
+        options,
+    };
+    handles.client.invoke(&req).await?;
+    Ok(())
+}
+
 /// Fetches the command list published by a bot in its `BotInfo`.
 /// Returns an empty list for non-bots or bots without registered commands.
 pub async fn bot_commands(tg: &Telegram, peer_id: i64) -> Result<Vec<BotCommandInfo>, UiError> {

@@ -131,6 +131,14 @@ export struct BotCommandItem {
     description: string,
 }
 
+export struct PollOptionItem {
+    text: string,
+    voters: int,
+    percent: float,
+    chosen: bool,
+    correct: bool,
+}
+
 // One picture inside a bubble (a whole single picture, or an album cell).
 // Geometry is in logical pixels at the natural size; the bubble scales it.
 export struct MediaCell {
@@ -3516,6 +3524,17 @@ export component AppWindow inherits Window {
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
 
+    // Poll viewer & voting modal
+    in-out property <bool> poll-open;
+    in property <bool> poll-loading;
+    in property <string> poll-error;
+    in property <string> poll-question;
+    in property <string> poll-meta;
+    in property <bool> poll-closed;
+    in property <[PollOptionItem]> poll-options;
+    callback poll-vote(int);
+    callback poll-close();
+
     // Bot command menu and `/` autocomplete
     in property <[BotCommandItem]> bot-commands;
     in property <[BotCommandItem]> bot-command-suggestions;
@@ -4016,6 +4035,8 @@ export component AppWindow inherits Window {
                 root.viewer-close();
             } else if (root.proxy-open) {
                 root.proxy-open = false;
+            } else if (root.poll-open) {
+                root.poll-close();
             } else if (root.export-open) {
                 root.export-cancel();
             } else if (root.confirm-open) {
@@ -6534,6 +6555,99 @@ export component AppWindow inherits Window {
     }
 
     // ---- Export chat
+    if root.poll-open: Modal {
+        width: root.width;
+        height: root.height;
+        title: root.poll-question;
+        close => {
+            root.poll-close();
+        }
+        VerticalLayout {
+            spacing: 10px;
+            if root.poll-meta != "": Text {
+                text: root.poll-meta;
+                color: Theme.dim;
+                font-size: 12.5px;
+            }
+            if root.poll-loading: Text {
+                text: @tr("Loading…");
+                color: Theme.dim;
+                font-size: 13px;
+            }
+            if root.poll-error != "": Text {
+                text: root.poll-error;
+                color: #ff7b72;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            for opt[idx] in root.poll-options: Rectangle {
+                height: 44px;
+                border-radius: 10px;
+                background: opt-touch.has-hover && !root.poll-closed ? Theme.hover : Theme.input;
+                border-width: 1px;
+                border-color: opt.correct ? #3fb950 : opt.chosen ? Theme.accent : transparent;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * opt.percent;
+                    height: parent.height;
+                    background: opt.correct ? #3fb95033 : opt.chosen ? #5ea5e833 : #ffffff10;
+                }
+                opt-touch := TouchArea {
+                    enabled: !root.poll-closed && !root.poll-loading;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.poll-vote(idx);
+                    }
+                }
+                HorizontalLayout {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    spacing: 8px;
+                    Text {
+                        text: (opt.chosen ? "✓ " : "") + opt.text;
+                        color: Theme.text;
+                        font-size: 13.5px;
+                        font-weight: opt.chosen ? 600 : 400;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if opt.voters > 0 || root.poll-closed: Text {
+                        text: Math.round(opt.percent * 100) + "% (" + opt.voters + ")";
+                        color: opt.correct ? #56d364 : Theme.dim;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                Rectangle {
+                    width: poll-close-label.preferred-width + 28px;
+                    height: 36px;
+                    border-radius: 10px;
+                    background: poll-close-touch.has-hover ? Theme.hover : Theme.input;
+                    poll-close-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.poll-close();
+                        }
+                    }
+                    poll-close-label := Text {
+                        text: @tr("Close");
+                        color: Theme.text;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
     if root.export-open: Modal {
         width: root.width;
         height: root.height;

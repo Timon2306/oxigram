@@ -28,6 +28,7 @@ mod messages;
 mod picker;
 mod pictures;
 mod pinned;
+mod polls;
 mod replies;
 mod notify;
 mod passcode;
@@ -466,6 +467,7 @@ fn main() {
     contacts::wire(&ui);
     profile::wire(&ui);
     pinned::wire(&ui);
+    polls::wire(&ui);
     bot_menu::wire(&ui);
     picker::wire(&ui);
     ui.on_want_sender_avatar(request_sender_avatar);
@@ -1670,8 +1672,17 @@ impl App {
         // What Oxigram cannot draw (paid posts, stories, giveaways…): say so,
         // and offer the post in Telegram instead of an empty bubble.
         let foreign = format::is_foreign(&m.kind);
-        let media_link = if foreign { format::post_link(m.peer_id, m.id).unwrap_or_default() } else { String::new() };
-        let label = if !foreign {
+        let is_poll = m.kind == "poll";
+        let media_link = if is_poll {
+            format!("oxi-poll:{}:{}", m.peer_id, m.id)
+        } else if foreign {
+            format::post_link(m.peer_id, m.id).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let label = if is_poll {
+            oxigram_core::tr!("Open poll")
+        } else if !foreign {
             label
         } else if media_link.is_empty() {
             oxigram_core::tr!("{} — open it in the Telegram app", label)

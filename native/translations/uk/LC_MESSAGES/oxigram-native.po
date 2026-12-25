@@ -2265,3 +2265,27 @@ msgstr "Зсунути праворуч"
 
 msgid "Reset order"
 msgstr "Скинути порядок"
+
+msgid "Open poll"
+msgstr "Відкрити опитування"
+
+msgid "Poll closed"
+msgstr "Опитування завершено"
+
+msgid "Quiz"
+msgstr "Вікторина"
+
+msgid "Multiple choice"
+msgstr "Кілька варіантів"
+
+msgid "{} votes"
+msgstr "{} голосів"
+
+msgid "No votes yet"
+msgstr "Поки немає голосів"
+
+msgid "Could not load poll"
+msgstr "Не вдалося завантажити опитування"
+
+msgid "Close"
+msgstr "Закрити"
