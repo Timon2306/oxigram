@@ -35,6 +35,75 @@ fn save(window: &MinimalSoftwareWindow, width: u32, height: u32, path: &std::pat
     image.save(path).unwrap();
 }
 
+/// `f` over the chat, then the label of each target until a chat row opens.
+fn hints_click(ui: &AppWindow, window: &Rc<MinimalSoftwareWindow>, dir: &std::path::Path) {
+    let (width, height) = (1100u32, 800u32);
+    window.set_size(slint::PhysicalSize::new(width, height));
+    ui.show().unwrap();
+    crate::vim::wire(ui);
+    let opened = Rc::new(std::cell::Cell::new(-1));
+    let seen = opened.clone();
+    ui.on_open_chat(move |index| seen.set(index));
+    save(window, width, height, &dir.join("shot-before-hints.png"));
+    let press = |key: &str| {
+        window.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.into() });
+        window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text: key.into() });
+    };
+    let settle = || {
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            slint::platform::update_timers_and_animations();
+        }
+    };
+    ui.invoke_focus_keys();
+    press("f");
+    let hints: Vec<crate::Hint> = slint::Model::iter(&ui.get_hints()).collect();
+    assert!(hints.len() > 10, "only {} hints", hints.len());
+    save(window, width, height, &dir.join("shot-hints.png"));
+    // The first label over the chat list below the search box is a chat row.
+    let row = hints.iter().find(|h| h.x < 20.0 && h.y > 100.0).expect("no hint on a chat row");
+    for key in row.label.to_lowercase().chars() {
+        press(&key.to_string());
+    }
+    assert!(!ui.get_hinting());
+    settle();
+    assert!(opened.get() >= 0, "the click did not open a chat");
+    println!("{} hints, opened chat {}", hints.len(), opened.get());
+
+    // A received photo opens from the keyboard.
+    let cell = crate::MediaCell { id: 7, w: 300.0, h: 200.0, state: 2, ..Default::default() };
+    let photo = crate::MessageItem {
+        id: 7,
+        media_w: 300.0,
+        media_h: 200.0,
+        cells: ModelRc::new(VecModel::from(vec![cell])),
+        ..Default::default()
+    };
+    ui.set_messages(ModelRc::new(VecModel::from(vec![photo])));
+    let picture = Rc::new(std::cell::Cell::new(-1));
+    let seen = picture.clone();
+    ui.on_open_picture(move |id| seen.set(id));
+    settle();
+    ui.invoke_focus_keys();
+    press("f");
+    let labels: Vec<String> = slint::Model::iter(&ui.get_hints()).filter(|h| h.x > 355.0 && h.x < 660.0 && h.y > 500.0 && h.y < 730.0).map(|h| h.label.to_lowercase()).collect();
+    save(window, width, height, &dir.join("shot-photo.png"));
+    press("\u{1b}");
+    for label in labels {
+        ui.invoke_focus_keys();
+        press("f");
+        for key in label.chars() {
+            press(&key.to_string());
+        }
+        settle();
+        if picture.get() == 7 {
+            break;
+        }
+    }
+    assert_eq!(picture.get(), 7, "no hint opens the photo");
+    println!("photo opened by its hint");
+}
+
 #[test]
 #[ignore]
 fn layout_shot() {
@@ -130,6 +199,7 @@ fn layout_shot() {
         .collect();
     ui.set_messages(ModelRc::new(VecModel::from(messages)));
     ui.set_info_title("Канал".into());
+    hints_click(&ui, &window, &dir);
     for (width, height) in [(1690u32, 900u32), (1352, 800), (1170, 800), (1100, 800), (900, 700)] {
         window.set_size(slint::PhysicalSize::new(width, height));
         ui.show().unwrap();

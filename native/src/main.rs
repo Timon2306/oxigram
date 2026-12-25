@@ -19,6 +19,7 @@ mod drafts;
 mod export;
 mod files;
 mod folders;
+mod hints;
 mod countries;
 mod format;
 mod i18n;
@@ -47,6 +48,7 @@ mod update;
 #[cfg(test)]
 mod layout_shot;
 mod video;
+mod vim;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -457,6 +459,7 @@ fn main() {
         }
     });
     audio::wire(&ui);
+    vim::wire(&ui);
     reactions::wire(&ui);
     select::wire(&ui);
     proxy::wire(&ui);
@@ -1070,7 +1073,7 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
             ui.set_history_loading(true);
             ui.invoke_set_composer(SharedString::new());
             ui.invoke_scroll_to_bottom();
-            ui.invoke_focus_composer();
+            ui.invoke_focus_after_open();
         }
         app.allowed = reactions::Allowed::Unknown;
         app.generation
@@ -1201,7 +1204,7 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
             }
             // Type right away, without clicking the field (not in read-only channels).
             if ui.get_chat_can_post() {
-                ui.invoke_focus_composer();
+                ui.invoke_focus_after_open();
             } else {
                 // No field to focus: the window's key handler takes focus,
                 // or Esc (close the chat) would reach nothing.

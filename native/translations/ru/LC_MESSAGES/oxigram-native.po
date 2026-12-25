@@ -2241,3 +2241,51 @@ msgstr "Продолжить с прошлого экспорта (только 
 
 msgid "Menu"
 msgstr "Меню"
+
+msgid "scroll"
+msgstr "прокрутка"
+
+msgid "previous / next chat"
+msgstr "предыдущий / следующий чат"
+
+msgid "next / previous folder"
+msgstr "следующая / предыдущая папка"
+
+msgid "type a message / leave the field"
+msgstr "писать сообщение / выйти из поля"
+
+msgid "find a chat"
+msgstr "найти чат"
+
+msgid "search in the chat"
+msgstr "поиск в чате"
+
+msgid "edit the last message"
+msgstr "изменить последнее сообщение"
+
+msgid "zoom"
+msgstr "масштаб"
+
+msgid "play, seek, previous / next track"
+msgstr "пауза, перемотка, предыдущий / следующий трек"
+
+msgid "volume, repeat, stop"
+msgstr "громкость, повтор, стоп"
+
+msgid "Viewer"
+msgstr "Просмотр"
+
+msgid "close"
+msgstr "закрыть"
+
+msgid "this help"
+msgstr "эта справка"
+
+msgid "click anything: type its label"
+msgstr "нажать на что угодно: набрать метку"
+
+msgid "the same with the right button (menu)"
+msgstr "то же правой кнопкой (меню)"
+
+msgid "back / forward"
+msgstr "назад / вперёд"

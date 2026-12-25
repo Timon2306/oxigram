@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 oxigram-core = { path = "../core" }
+# Link hints (src/hints.rs) walk the item tree, which the public API hides.
+# Keep the version equal to slint's; the workspace patches it (vendor/).
+i-slint-core = { version = "=1.18.1", default-features = false, features = ["std"] }
 # Software renderer is the default (see [features]): no OpenGL context, whose
 # driver memory would cost more than the whole UI. No accessibility tree for now (AccessKit keeps
 # a second copy of every widget).
