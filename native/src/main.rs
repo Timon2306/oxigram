@@ -21,6 +21,7 @@ mod files;
 mod folders;
 mod countries;
 mod format;
+mod hidden;
 mod i18n;
 mod links;
 mod menus;
@@ -462,6 +463,7 @@ fn main() {
     select::wire(&ui);
     proxy::wire(&ui);
     folders::wire(&ui);
+    hidden::wire(&ui);
     drafts::wire(&ui);
     export::wire(&ui);
     contacts::wire(&ui);
@@ -1563,6 +1565,7 @@ impl App {
         let rows: Vec<&DialogRow> = self
             .dialogs
             .iter()
+            .filter(|d| hidden::visible(d.id))
             .filter(|d| match (needle.is_empty(), self.show_archive) {
                 (false, _) => true,
                 (true, true) => d.archived,

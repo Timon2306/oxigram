@@ -2289,3 +2289,45 @@ msgstr "Не удалось загрузить опрос"
 
 msgid "Close"
 msgstr "Закрыть"
+
+msgid "Hidden chats"
+msgstr "Скрытые чаты"
+
+msgid "Set a separate passcode to hide selected chats from the chat list and search."
+msgstr "Задайте отдельный код-пароль, чтобы скрывать выбранные чаты из списка и поиска."
+
+msgid "Second passcode"
+msgstr "Второй код-пароль"
+
+msgid "Enable hidden chats"
+msgstr "Включить скрытые чаты"
+
+msgid "Show hidden chats"
+msgstr "Показать скрытые чаты"
+
+msgid "Hide chats"
+msgstr "Скрыть чаты"
+
+msgid "Hide chat"
+msgstr "Скрыть чат"
+
+msgid "Unhide chat"
+msgstr "Вернуть чат"
+
+msgid "Chat hidden"
+msgstr "Чат скрыт"
+
+msgid "Chat restored"
+msgstr "Чат снова виден"
+
+msgid "Hidden chats enabled"
+msgstr "Скрытые чаты включены"
+
+msgid "Hidden chats shown"
+msgstr "Скрытые чаты показаны"
+
+msgid "Hidden chats turned off"
+msgstr "Скрытые чаты выключены"
+
+msgid "Could not set passcode"
+msgstr "Не удалось задать код-пароль"

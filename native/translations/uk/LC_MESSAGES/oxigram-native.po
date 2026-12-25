@@ -2289,3 +2289,45 @@ msgstr "Не вдалося завантажити опитування"
 
 msgid "Close"
 msgstr "Закрити"
+
+msgid "Hidden chats"
+msgstr "Приховані чати"
+
+msgid "Set a separate passcode to hide selected chats from the chat list and search."
+msgstr "Задайте окремий код-пароль, щоб приховувати вибрані чати зі списку та пошуку."
+
+msgid "Second passcode"
+msgstr "Другий код-пароль"
+
+msgid "Enable hidden chats"
+msgstr "Увімкнути приховані чати"
+
+msgid "Show hidden chats"
+msgstr "Показати приховані чати"
+
+msgid "Hide chats"
+msgstr "Приховати чати"
+
+msgid "Hide chat"
+msgstr "Приховати чат"
+
+msgid "Unhide chat"
+msgstr "Повернути чат"
+
+msgid "Chat hidden"
+msgstr "Чат приховано"
+
+msgid "Chat restored"
+msgstr "Чат знову видно"
+
+msgid "Hidden chats enabled"
+msgstr "Приховані чати увімкнено"
+
+msgid "Hidden chats shown"
+msgstr "Приховані чати показано"
+
+msgid "Hidden chats turned off"
+msgstr "Приховані чати вимкнено"
+
+msgid "Could not set passcode"
+msgstr "Не вдалося задати код-пароль"

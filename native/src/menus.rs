@@ -199,6 +199,10 @@ pub(crate) fn dialog_action(peer: i64, name: &str) {
         open_chat(peer);
         return;
     }
+    if name == "hidden-toggle" {
+        crate::hidden::toggle_peer(peer);
+        return;
+    }
     let Some(Some((pinned, archived, muted, kind, title))) = with_app(|app| {
         app.dialog(peer)
             .map(|d| (d.pinned, d.archived, d.muted, d.kind.clone(), format::dialog_title(d)))

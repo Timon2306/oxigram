@@ -2813,6 +2813,14 @@ component SettingsPanel inherits Rectangle {
     in property <string> passcode-status;
     in property <bool> passcode-busy;
     in property <string> auto-lock-text;
+    in property <bool> hidden-on;
+    in property <bool> hidden-unlocked;
+    in property <int> hidden-count;
+    in property <string> hidden-status;
+    callback hidden-enable(string);
+    callback hidden-unlock(string);
+    callback hidden-lock();
+    callback hidden-disable();
     callback passcode-enable(string, string);
     callback passcode-change(string, string, string);
     callback passcode-disable(string);
@@ -3174,6 +3182,79 @@ component SettingsPanel inherits Rectangle {
                         wrap: word-wrap;
                         height: 36px;
                     }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    Text {
+                        text: @tr("Hidden chats");
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+
+                    if !root.hidden-on: VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: @tr("Set a separate passcode to hide selected chats from the chat list and search.");
+                            color: Theme.dim;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
+                        }
+                        hd-new := Field {
+                            password: true;
+                            placeholder: @tr("Second passcode");
+                        }
+                        Button {
+                            text: @tr("Enable hidden chats");
+                            clicked => {
+                                root.hidden-enable(hd-new.text);
+                                hd-new.text = "";
+                            }
+                        }
+                    }
+
+                    if root.hidden-on && !root.hidden-unlocked: VerticalLayout {
+                        spacing: 8px;
+                        hd-code := Field {
+                            password: true;
+                            placeholder: @tr("Second passcode");
+                        }
+                        Button {
+                            text: @tr("Show hidden chats");
+                            clicked => {
+                                root.hidden-unlock(hd-code.text);
+                                hd-code.text = "";
+                            }
+                        }
+                    }
+
+                    if root.hidden-on && root.hidden-unlocked: HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            horizontal-stretch: 1;
+                            text: @tr("Hide chats");
+                            clicked => {
+                                root.hidden-lock();
+                            }
+                        }
+                        Button {
+                            kind: "ghost";
+                            text: @tr("Turn off");
+                            clicked => {
+                                root.hidden-disable();
+                            }
+                        }
+                    }
+
+                    if root.hidden-status != "": Text {
+                        text: root.hidden-status;
+                        color: Theme.accent;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
                 }
             }
 
@@ -3425,6 +3506,14 @@ export component AppWindow inherits Window {
     in property <string> passcode-status;
     in property <bool> passcode-busy;
     in property <string> auto-lock-text;
+    in property <bool> hidden-on;
+    in property <bool> hidden-unlocked;
+    in property <int> hidden-count;
+    in property <string> hidden-status;
+    callback hidden-enable(string);
+    callback hidden-unlock(string);
+    callback hidden-lock();
+    callback hidden-disable();
     callback unlock(string);
     callback forgot-passcode();
     callback passcode-enable(string, string);
@@ -6249,6 +6338,22 @@ export component AppWindow inherits Window {
         passcode-status: root.passcode-status;
         passcode-busy: root.passcode-busy;
         auto-lock-text: root.auto-lock-text;
+        hidden-on: root.hidden-on;
+        hidden-unlocked: root.hidden-unlocked;
+        hidden-count: root.hidden-count;
+        hidden-status: root.hidden-status;
+        hidden-enable(code) => {
+            root.hidden-enable(code);
+        }
+        hidden-unlock(code) => {
+            root.hidden-unlock(code);
+        }
+        hidden-lock => {
+            root.hidden-lock();
+        }
+        hidden-disable => {
+            root.hidden-disable();
+        }
         passcode-enable(a, b) => {
             root.passcode-enable(a, b);
         }

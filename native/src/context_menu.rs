@@ -94,6 +94,14 @@ pub fn wire(ui: &AppWindow) {
             });
         }
         items.push(entry("export", &tr!("Export chat"), SAVE));
+        if crate::hidden::has_passcode() {
+            let label = if crate::hidden::is_hidden(d.id) {
+                tr!("Unhide chat")
+            } else {
+                tr!("Hide chat")
+            };
+            items.push(entry("hidden-toggle", &label, PIN));
+        }
         items.push(separator());
         if d.kind != "channel" {
             items.push(danger("clear", &tr!("Clear History"), CLEAR));
