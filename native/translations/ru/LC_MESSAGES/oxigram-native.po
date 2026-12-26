@@ -2331,3 +2331,54 @@ msgstr "Скрытые чаты выключены"
 
 msgid "Could not set passcode"
 msgstr "Не удалось задать код-пароль"
+
+msgid "Quote"
+msgstr "Цитата"
+
+msgid "Undo"
+msgstr "Отменить"
+
+msgid "Redo"
+msgstr "Повторить"
+
+msgid "Cut"
+msgstr "Вырезать"
+
+msgid "Copy"
+msgstr "Копировать"
+
+msgid "Paste"
+msgstr "Вставить"
+
+msgid "Formatting"
+msgstr "Форматирование"
+
+msgid "Select All"
+msgstr "Выбрать всё"
+
+msgid "Bold"
+msgstr "Жирный"
+
+msgid "Italic"
+msgstr "Курсив"
+
+msgid "Underline"
+msgstr "Подчёркнутый"
+
+msgid "Strikethrough"
+msgstr "Зачёркнутый"
+
+msgid "Monospace"
+msgstr "Моноширинный"
+
+msgid "Spoiler"
+msgstr "Скрытый"
+
+msgid "Add Link"
+msgstr "Добавить ссылку"
+
+msgid "Plain Text"
+msgstr "Без форматирования"
+
+msgid "Address"
+msgstr "Адрес"

@@ -13,6 +13,8 @@ mod audio;
 mod autostart;
 mod buttons;
 mod bot_menu;
+mod code;
+mod composer;
 mod contacts;
 mod context_menu;
 mod drafts;
@@ -169,6 +171,8 @@ struct App {
     bot_menu: bot_menu::BotMenu,
     /// Message IDs whose spoiler mask was tapped open during this chat session.
     revealed_spoilers: HashSet<i32>,
+    /// Collapsed quotes the user opened: chat, message, block.
+    open_quotes: HashSet<(i64, i32, usize)>,
     /// Visited chats for Mouse 4 / Mouse 5 back/forward navigation.
     nav_history: ChatHistory,
     export_peer: Option<i64>,
@@ -358,6 +362,7 @@ fn main() {
             pinned: pinned::Pinned::default(),
             bot_menu: bot_menu::BotMenu::default(),
             revealed_spoilers: HashSet::new(),
+            open_quotes: HashSet::new(),
             nav_history: ChatHistory::default(),
             export_peer: None,
             dialogs_epoch: 0,
@@ -405,6 +410,7 @@ fn main() {
     search::wire(&ui);
     sending::wire(&ui);
     context_menu::wire(&ui);
+    composer::wire(&ui);
     pictures::wire(&ui);
     files::wire(&ui);
     links::wire(&ui);
@@ -480,6 +486,16 @@ fn main() {
             {
                 app.refresh_row(index);
             }
+        });
+    });
+    ui.on_toggle_quote(|id, block| {
+        with_app(|app| {
+            let Some(index) = app.messages.iter().position(|m| m.id == id) else { return };
+            let quote = (app.messages[index].peer_id, id, block as usize);
+            if !app.open_quotes.remove(&quote) {
+                app.open_quotes.insert(quote);
+            }
+            app.refresh_row(index);
         });
     });
 
@@ -1649,11 +1665,12 @@ impl App {
         };
         let revealed = parts.iter().any(|p| self.revealed_spoilers.contains(&p.id));
         let has_spoiler = parts.iter().any(|p| p.entities.iter().any(|e| e.kind == "spoiler"));
+        let masked = has_spoiler && !revealed;
         // The caption of an album may sit on any of its messages.
         let text = parts
             .iter()
             .map(|p| {
-                if has_spoiler && !revealed {
+                if masked {
                     oxigram_core::store::chats::mask_spoilers(&p.text, &p.entities)
                 } else {
                     std::borrow::Cow::Borrowed(p.text.as_str())
@@ -1693,12 +1710,15 @@ impl App {
             oxigram_core::tr!("{} — open in Telegram", label)
         };
         let reaction_rows = self.reaction_rows(&parts);
-        // Links only for a single message's text (an album caption keeps plain text).
-        let rich = if parts.len() == 1 && (!has_spoiler || revealed) {
-            links::markdown(&text, &m.entities).and_then(|md| slint::StyledText::from_markdown(&md).ok())
-        } else {
-            None
+        // An album is formatted when one of its messages has all of the caption.
+        let mut captions = parts.iter().filter(|p| !p.text.is_empty());
+        let (rich, mut blocks) = match (captions.next(), captions.next()) {
+            (Some(p), None) => links::rich(&text, &p.entities, masked, m.outgoing || !self.settings.light_theme).unwrap_or_default(),
+            _ => Default::default(),
         };
+        for (index, block) in blocks.iter_mut().enumerate() {
+            block.open = self.open_quotes.contains(&(m.peer_id, m.id, index));
+        }
         let file_items: Vec<FileItem> = parts.iter().filter(|p| files::is_file(p)).map(|p| files::item(p)).collect();
         let track = audio::item(m);
         let has_reactions = parts.iter().any(|p| !p.reactions.is_empty());
@@ -1715,7 +1735,7 @@ impl App {
         let media_only = media.is_some() && text.is_empty() && label.is_empty() && file_items.is_empty() && !has_reactions;
         MessageItem {
             id: m.id,
-            multiline: text.contains('\n'),
+            multiline: text.contains('\n') || blocks.iter().any(|b| b.kind != BlockKind::Plain),
             text: text.into(),
             media: label.into(),
             media_link: media_link.into(),
@@ -1726,9 +1746,10 @@ impl App {
             track_total: track.total.into(),
             wave: track.wave.into(),
             files: ModelRc::new(VecModel::from(file_items)),
-            // Links: drawn through StyledText; plain Text otherwise.
-            rich: rich.clone().unwrap_or_default(),
-            linked: rich.is_some(),
+            rich,
+            has_code: blocks.iter().any(|b| b.kind == BlockKind::Code),
+            block_margin: links::margin(&blocks),
+            blocks: ModelRc::new(VecModel::from(blocks)),
             reply: quote.is_some(),
             reply_who: quote.as_ref().map(|q| q.0.clone()).unwrap_or_default().into(),
             reply_text: quote.map(|q| q.1).unwrap_or_default().into(),

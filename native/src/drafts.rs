@@ -129,6 +129,9 @@ pub fn wire(window: &AppWindow) {
     // Every change of the composer lands here, typed or set by the program.
     window.on_composer_changed(|text| {
         crate::bot_menu::update_suggestions(text.as_str());
+        if let Some(ui) = crate::ui() {
+            crate::composer::show_quotes(&ui, &text);
+        }
         // An edit shows the message's own text in the field: not a draft.
         let Some((Some(peer), editing)) = with_app(|app| (app.chat, matches!(app.compose, Compose::Edit(_)))) else {
             return;

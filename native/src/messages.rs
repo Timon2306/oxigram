@@ -1,8 +1,11 @@
 //! Message actions: reply, edit, copy, pin, forward and delete, plus sending
 //! with the reply / edit state shown in the bar above the composer.
 
+use std::borrow::Cow;
+
 use oxigram_core::actions;
 use oxigram_core::chats;
+use oxigram_core::markup::{COLLAPSED_QUOTE, QUOTE};
 use oxigram_core::store::chats::{Entity, MessageRow};
 use oxigram_core::{tr, trn};
 use slint::{ModelRc, SharedString, VecModel};
@@ -278,12 +281,11 @@ pub(crate) fn send_text(text: SharedString) {
     };
     match compose {
         Compose::Edit(id) => {
-            let edited = text.trim().to_owned();
             run(
                 async move { actions::edit_message(tg(), peer, id, &text).await },
                 move |done| {
                     with_app(|app| match done {
-                        Ok(()) => app.set_edited(peer, id, edited),
+                        Ok((text, entities)) => app.set_edited(peer, id, text, entities),
                         Err(err) => failed(app, &err),
                     });
                 },
@@ -344,15 +346,15 @@ impl App {
         self.remove_ids(&[id]);
     }
 
-    /// Shows the text of an edit that Telegram accepted; the live `Edited`
-    /// update that follows brings the real formatting.
-    fn set_edited(&mut self, peer: i64, id: i32, text: String) {
+    /// Shows an edit that Telegram accepted before the live `Edited` update.
+    fn set_edited(&mut self, peer: i64, id: i32, text: String, entities: Vec<Entity>) {
         if self.chat != Some(peer) {
             return;
         }
         if let Some(index) = self.messages.iter().position(|m| m.id == id) {
             let m = &mut self.messages[index];
             m.text = text;
+            m.entities = entities;
             m.edited = true;
             self.refresh_row(index);
         }
@@ -369,7 +371,6 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
             "strike" => "~~",
             "spoiler" => "||",
             "code" => "`",
-            "pre" => "```",
             _ => return None,
         })
     }
@@ -384,18 +385,37 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
     at_unit.push(text.len());
     let byte_at = |unit: i32| at_unit[usize::try_from(unit).unwrap_or(0).min(at_unit.len() - 1)];
 
-    let mut inserts: Vec<(usize, &str, bool)> = Vec::new();
+    // Where a mark goes, and its order there: closing, of a quote, opening.
+    let mut inserts: Vec<(usize, Cow<str>, u8)> = Vec::new();
     for e in entities {
-        let Some(mark) = mark(&e.kind) else { continue };
-        inserts.push((byte_at(e.offset), mark, true));
-        inserts.push((byte_at(e.offset.saturating_add(e.length)), mark, false));
+        let quote = match e.kind.as_str() {
+            "quote" => QUOTE,
+            "collapsedQuote" => COLLAPSED_QUOTE,
+            _ => "",
+        };
+        if !quote.is_empty() {
+            let (start, end) = (byte_at(e.offset), byte_at(e.offset.saturating_add(e.length)));
+            inserts.push((start, quote.into(), 1));
+            inserts.extend(text[start..end].match_indices('\n').map(|(at, _)| (start + at + 1, quote.into(), 1)));
+            continue;
+        }
+        // The language of a block of code has the first line for itself.
+        let (open, close): (Cow<str>, Cow<str>) = match mark(&e.kind) {
+            Some(mark) => (mark.into(), mark.into()),
+            None if e.kind == "underline" => ("<u>".into(), "</u>".into()),
+            None if e.kind == "textUrl" => ("[".into(), format!("]({})", e.target.as_deref().unwrap_or_default()).into()),
+            None if e.kind == "pre" => (format!("```{}\n", e.target.as_deref().unwrap_or_default()).into(), "```".into()),
+            None => continue,
+        };
+        inserts.push((byte_at(e.offset), open, 2));
+        inserts.push((byte_at(e.offset.saturating_add(e.length)), close, 0));
     }
     // Back to front, so earlier positions stay valid; at one position the
     // opening mark is applied first and so ends up after the closing one.
     inserts.sort_by(|a, b| b.0.cmp(&a.0).then(b.2.cmp(&a.2)));
     let mut out = text.to_owned();
     for (at, mark, _) in inserts {
-        out.insert_str(at, mark);
+        out.insert_str(at, &mark);
     }
     out
 }
@@ -406,6 +426,20 @@ mod tests {
 
     fn entity(kind: &str, offset: i32, length: i32) -> Entity {
         Entity { kind: kind.into(), offset, length, target: None }
+    }
+
+    #[test]
+    fn an_edit_keeps_links_and_underline() {
+        let source = "<u>a</u> [b](https://x.org) > c";
+        let (text, entities, _) = oxigram_core::markup::preview(source);
+        assert_eq!((text.as_str(), to_markup(&text, &entities).as_str()), ("a b > c", source));
+    }
+
+    #[test]
+    fn code_keeps_its_language() {
+        let pre = |language: Option<&str>| Entity { target: language.map(Into::into), ..entity("pre", 2, 2) };
+        assert_eq!(to_markup("a\nfn", &[pre(Some("rust"))]), "a\n```rust\nfn```");
+        assert_eq!(to_markup("a\nfn", &[pre(None)]), "a\n```\nfn```");
     }
 
     #[test]
@@ -423,6 +457,12 @@ mod tests {
     fn nested_and_adjacent_spans() {
         let e = [entity("bold", 0, 3), entity("code", 0, 3), entity("strike", 3, 2)];
         assert_eq!(to_markup("abcde", &e), "`**abc`**~~de~~");
+    }
+
+    #[test]
+    fn quotes_come_back_line_by_line() {
+        let e = [entity("collapsedQuote", 2, 3), entity("bold", 2, 1), entity("quote", 6, 1)];
+        assert_eq!(to_markup("a\nb\nc\nd", &e), "a\n>> **b**\n>> c\n> d");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 import { ScrollView, ListView } from "std-widgets.slint";
 import "../fonts/OpenSans-Regular.ttf";
 import "../fonts/OpenSans-SemiBold.ttf";
+import "../fonts/OpenSans-Italic.ttf";
 // Colour country flags (Twemoji, CC-BY 4.0): Windows' emoji font has none.
 import "../fonts/OxigramFlags.ttf";
 
@@ -13,6 +14,19 @@ export struct MenuEntry {
     label: string,
     icon: string,
     danger: bool,
+    // The shortcut, shown at the right
+    keys: string,
+    disabled: bool,
+    // Opens the second menu (menu-more)
+    more: bool,
+}
+
+// A quote in the message field: its text with marks, and the lines above it
+export struct ComposerQuote {
+    at: int,
+    before: string,
+    text: string,
+    collapsed: bool,
 }
 
 // One file in the send window.
@@ -40,6 +54,20 @@ export struct CountryItem {
     name: string,
     // "+7"
     dial: string,
+}
+
+// A part of a formatted message.
+export enum BlockKind { plain, quote, code }
+
+export struct TextBlock {
+    text: styled-text,
+    kind: BlockKind,
+    // A quote shown in three lines until it is clicked, and whether it was
+    collapsed: bool,
+    open: bool,
+    // The header of code: its language, and the link that copies it
+    title: string,
+    copy: string,
 }
 
 // An inline button under a message, and a row of them.
@@ -271,9 +299,14 @@ export struct MessageItem {
     wave: string,
     // Files (documents) of the message or of its album
     files: [FileItem],
-    // The text with clickable links (see links.rs); `linked` picks it
+    // The formatted text (see links.rs): whole, and cut into blocks; none
+    // when it is plain
     rich: styled-text,
-    linked: bool,
+    blocks: [TextBlock],
+    // Beside the text of the widest kind of block
+    block-margin: length,
+    // A block of code has a header to make room for
+    has-code: bool,
     // A reply: who wrote the answered message and a line of it
     reply: bool,
     reply-who: string,
@@ -1506,6 +1539,258 @@ component TrackRow inherits Rectangle {
     }
 }
 
+// Message text with formatting and links (see links.rs).
+component RichText inherits StyledText {
+    in property <bool> outgoing;
+    default-color: root.outgoing ? Theme.text-out : Theme.text;
+    default-font-size: 15.5px * Theme.scale;
+    link-color: root.outgoing ? #cfe7ff : Theme.accent;
+}
+
+// The bar at the left of a quote: a slice of a block with the same rounded
+// corners, as `clip` cuts only straight.
+component QuoteBar inherits Rectangle {
+    in property <bool> outgoing;
+    x: 0;
+    width: 3px;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: 16px;
+        border-radius: 8px;
+        background: root.outgoing ? #ffffff : Theme.accent;
+    }
+}
+
+component QuoteIcon inherits Icon {
+    size: 13px;
+    commands: "M3 5h8v8c0 3.500-2 6-6 6.500v-2.800c2-.4 3-1.700 3-3.700H3zM13 5h8v8c0 3.500-2 6-6 6.500v-2.800c2-.4 3-1.700 3-3.700h-5z";
+}
+
+// A quote in the message field, drawn under its lines (over them when `top`:
+// only the arrow that folds it). The hidden texts are laid out as the field's
+// own, to know where the lines are.
+component QuoteBlock inherits Rectangle {
+    in property <ComposerQuote> quote;
+    in property <length> text-width;
+    in property <length> scroll;
+    in property <bool> top;
+    callback fold();
+    x: 6px;
+    y: 10px + root.scroll + (root.quote.at > 0 ? above.preferred-height : 0px);
+    height: lines.preferred-height;
+    border-radius: 8px;
+    background: root.top ? transparent : #6ab3f31a;
+    clip: true;
+    above := Text {
+        visible: false;
+        width: root.text-width;
+        text: root.quote.before;
+        font-family: "markup";
+        wrap: word-wrap;
+    }
+    lines := Text {
+        visible: false;
+        width: root.text-width;
+        text: root.quote.text;
+        font-family: "markup";
+        wrap: word-wrap;
+    }
+    if !root.top: QuoteBar { }
+    if !root.top: QuoteIcon {
+        x: parent.width - self.width - 5px;
+        y: 4px;
+        tint: Theme.accent;
+    }
+    // Three lines or fewer have nothing to fold.
+    if root.top && (root.quote.collapsed || root.height > 70px): Rectangle {
+        x: parent.width - self.width;
+        y: parent.height - self.height;
+        width: 24px;
+        height: 22px;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.fold();
+            }
+        }
+        StrokeIcon {
+            size: 14px;
+            tint: Theme.accent;
+            commands: root.quote.collapsed ? "M5 9l7 7 7-7" : "M5 15l7-7 7 7";
+        }
+    }
+}
+
+// A line of a context menu.
+component MenuRow inherits Rectangle {
+    in property <MenuEntry> entry;
+    // Its second menu is open
+    in property <bool> active;
+    out property <bool> hovered: touch.has-hover;
+    callback pick();
+    height: root.entry.id == "-" ? 9px : max(34px, 34px * Theme.scale);
+    border-radius: 6px;
+    background: root.entry.id != "-" && !root.entry.disabled && (touch.has-hover || root.active) ? Theme.hover : transparent;
+    if root.entry.id == "-": Rectangle {
+        y: 4px;
+        height: 1px;
+        background: Theme.hover;
+    }
+    touch := TouchArea {
+        clicked => {
+            if (root.entry.id != "-" && !root.entry.disabled) {
+                root.pick();
+            }
+        }
+    }
+    if root.entry.id != "-": HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        opacity: root.entry.disabled ? 0.4 : 1;
+        Path {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.entry.icon;
+            fill: transparent;
+            stroke: root.entry.danger ? Theme.danger : Theme.dim;
+            stroke-width: 1.8px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.entry.label;
+            color: root.entry.danger ? Theme.danger : Theme.text;
+            font-size: 15px * Theme.scale;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.entry.keys != "": Text {
+            text: root.entry.keys;
+            color: Theme.dim;
+            font-size: 13px * Theme.scale;
+            vertical-alignment: center;
+        }
+        if root.entry.more: VerticalLayout {
+            alignment: center;
+            StrokeIcon {
+                size: 14px;
+                commands: "M9 5l7 7-7 7";
+            }
+        }
+    }
+}
+
+// A paragraph, a quote with a bar at its side, or a block of code.
+component BlockView inherits Rectangle {
+    in property <TextBlock> block;
+    in property <bool> outgoing;
+    callback link-clicked(string);
+    callback toggle();
+    callback context(length, length);
+    callback wheel(length);
+    // Three lines or fewer have nothing to open.
+    property <bool> folds: root.block.collapsed && (root.block.open || full.preferred-height > text.preferred-height);
+    property <bool> plain: root.block.kind == BlockKind.plain;
+    property <bool> code: root.block.kind == BlockKind.code;
+    border-radius: 8px;
+    // Darker in the light look's blue bubbles, for the colors of code to show.
+    background: root.plain ? transparent : root.code ? (!Theme.light ? #00000026 : root.outgoing ? #00000070 : #0000000f) : root.outgoing ? #ffffff1f : #6ab3f31a;
+    clip: !root.plain;
+    if root.block.kind == BlockKind.quote: QuoteBar {
+        outgoing: root.outgoing;
+    }
+    // Placed by hand, so that its height does not count for the block's.
+    full := RichText {
+        x: 0;
+        y: 0;
+        width: text.width;
+        text: root.block.collapsed ? root.block.text : @markdown("");
+        visible: false;
+    }
+    if root.folds || root.block.copy != "": TouchArea {
+        height: root.folds ? parent.height : header.height;
+        y: 0;
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.folds) {
+                root.toggle();
+            } else {
+                root.link-clicked(root.block.copy);
+            }
+        }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        scroll-event(event) => {
+            root.wheel(event.delta-y);
+            accept
+        }
+    }
+    header := Rectangle {
+        y: 0;
+        height: root.block.copy != "" ? 26px * Theme.scale : 0;
+        border-top-left-radius: 8px;
+        border-top-right-radius: 8px;
+        background: root.code && !root.outgoing && Theme.light ? #0000000a : #0000001f;
+        visible: root.block.copy != "";
+        Text {
+            x: 10px;
+            width: parent.width - 42px;
+            height: 100%;
+            text: root.block.title;
+            color: root.outgoing ? Theme.text-out : Theme.dim;
+            font-size: 12.5px * Theme.scale;
+            font-weight: 600;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        StrokeIcon {
+            x: parent.width - self.width - 8px;
+            size: 17px * Theme.scale;
+            stroke-width: 1.4px;
+            tint: root.outgoing ? Theme.text-out : Theme.dim;
+            commands: "M8 8h11v12H8zM5 16V4h11";
+        }
+    }
+    if root.block.kind == BlockKind.quote: QuoteIcon {
+        x: parent.width - self.width - 5px;
+        y: 5px;
+        tint: root.outgoing ? #ffffff : Theme.accent;
+    }
+    if root.folds: StrokeIcon {
+        x: parent.width - self.width - 5px;
+        y: parent.height - self.height - 5px;
+        size: 14px;
+        tint: root.outgoing ? #ffffff : Theme.accent;
+        commands: root.block.open ? "M5 15l7-7 7 7" : "M5 9l7 7 7-7";
+    }
+    VerticalLayout {
+        padding: root.plain ? 0 : 4px;
+        padding-top: root.plain ? 0 : header.height + (root.code ? 6px : 4px);
+        padding-bottom: root.plain ? 0 : root.code ? 6px : 4px;
+        padding-left: root.plain ? 0 : 10px;
+        padding-right: root.plain ? 0 : root.block.kind == BlockKind.quote ? 24px : 8px;
+        text := RichText {
+            text: root.block.text;
+            max-lines: root.block.collapsed && !root.block.open ? 3 : 0;
+            outgoing: root.outgoing;
+            default-font-family: root.code ? "monospace" : "";
+            default-font-size: (root.code ? 13.2px : 15.5px) * Theme.scale;
+            link-clicked(link) => {
+                root.link-clicked(link);
+            }
+        }
+    }
+}
+
 component MessageView inherits VerticalLayout {
     in property <MessageItem> m;
     in property <length> max-bubble;
@@ -1535,6 +1820,8 @@ component MessageView inherits VerticalLayout {
     callback want-emoji(string);
     callback want-sender-avatar(int);
     callback reveal-spoiler(int);
+    // A click on a collapsed quote: message id, block.
+    callback toggle-quote(int, int);
     // Selection mode: a click on the bubble picks it instead of acting.
     in property <bool> select-mode;
     callback pick(int);
@@ -1592,9 +1879,10 @@ component MessageView inherits VerticalLayout {
             // Room for text inside the widest bubble.
             property <length> max-text: (self.has-media ? self.mw + 2 * self.mpad : root.max-bubble) - 2 * self.pad-x;
             property <length> meta-w: meta-probe.preferred-width + 10px;
+            property <length> text-w: root.m.blocks.length == 0 ? measure.preferred-width : rich-measure.preferred-width + root.m.block-margin;
             // A short single line keeps the time on the same line, as Telegram does.
-            property <bool> inline: !root.m.multiline && root.m.text != "" && measure.preferred-width + self.meta-w <= self.max-text;
-            property <length> content: max(self.inline ? measure.preferred-width + self.meta-w : min(measure.preferred-width, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
+            property <bool> inline: !root.m.multiline && root.m.text != "" && self.text-w + self.meta-w <= self.max-text;
+            property <length> content: max(self.inline ? self.text-w + self.meta-w : min(self.text-w, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.has-code ? 130px : 0px, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
             width: self.has-media ? self.mw + 2 * self.mpad : self.wide ? root.max-bubble : min(root.max-bubble, self.content + 2 * self.pad-x + 1px);
             background: self.bare ? transparent : root.m.outgoing ? Theme.bubble-out : Theme.bubble-in;
             border-top-left-radius: 18px;
@@ -1604,6 +1892,11 @@ component MessageView inherits VerticalLayout {
             measure := Text {
                 text: root.m.text;
                 font-size: 15.5px * Theme.scale;
+                visible: false;
+            }
+
+            rich-measure := RichText {
+                text: root.m.rich;
                 visible: false;
             }
 
@@ -1738,14 +2031,11 @@ component MessageView inherits VerticalLayout {
                 // The quote of the answered message; a click jumps to it.
                 if root.m.reply: Rectangle {
                     height: 40px * Theme.scale;
-                    border-radius: 4px;
+                    border-radius: 8px;
                     background: root.m.outgoing ? #ffffff1f : #6ab3f31a;
                     clip: true;
-                    Rectangle {
-                        x: 0;
-                        width: 3px;
-                        height: parent.height;
-                        background: root.m.outgoing ? #ffffff : Theme.accent;
+                    QuoteBar {
+                        outgoing: root.m.outgoing;
                     }
                     Text {
                         x: 10px;
@@ -1831,16 +2121,14 @@ component MessageView inherits VerticalLayout {
                             self.focus();
                         }
                     }
-                    if !root.selecting && !root.m.linked: Text {
+                    if !root.selecting && root.m.blocks.length == 0: Text {
                         text: root.m.text;
                         color: root.m.outgoing ? Theme.text-out : Theme.text;
                         font-size: 15.5px * Theme.scale;
                     }
-                    if !root.selecting && root.m.linked: StyledText {
+                    if !root.selecting && root.m.blocks.length > 0: RichText {
                         text: root.m.rich;
-                        default-color: root.m.outgoing ? Theme.text-out : Theme.text;
-                        default-font-size: 15.5px * Theme.scale;
-                        link-color: root.m.outgoing ? #cfe7ff : Theme.accent;
+                        outgoing: root.m.outgoing;
                         link-clicked(link) => {
                             if (!root.select-mode) {
                                 root.open-link(link);
@@ -1869,17 +2157,30 @@ component MessageView inherits VerticalLayout {
                         self.focus();
                     }
                 }
-                if !bubble.inline && root.m.text != "" && !root.selecting && !root.m.linked: Text {
+                if !bubble.inline && root.m.text != "" && !root.selecting && root.m.blocks.length == 0: Text {
                     text: root.m.text;
                     wrap: word-wrap;
                     color: root.m.outgoing ? Theme.text-out : Theme.text;
                     font-size: 15.5px * Theme.scale;
                 }
-                if !bubble.inline && root.m.text != "" && !root.selecting && root.m.linked: StyledText {
-                    text: root.m.rich;
-                    default-color: root.m.outgoing ? Theme.text-out : Theme.text;
-                    default-font-size: 15.5px * Theme.scale;
-                    link-color: root.m.outgoing ? #cfe7ff : Theme.accent;
+                for block[index] in bubble.inline || root.selecting ? [] : root.m.blocks: BlockView {
+                    block: block;
+                    outgoing: root.m.outgoing;
+                    toggle => {
+                        if (root.select-mode) {
+                            root.pick(root.m.id);
+                        } else if (root.m.has-spoiler && !root.m.spoiler-revealed) {
+                            root.reveal-spoiler(root.m.id);
+                        } else {
+                            root.toggle-quote(root.m.id, index);
+                        }
+                    }
+                    context(x, y) => {
+                        root.context(x, y);
+                    }
+                    wheel(dy) => {
+                        root.wheel(dy);
+                    }
                     link-clicked(link) => {
                         if (!root.select-mode) {
                             root.open-link(link);
@@ -3612,6 +3913,14 @@ export component AppWindow inherits Window {
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
+    // A right click in the message field: selection (anchor, cursor), position
+    callback composer-menu(int, int, length, length);
+    // A key in the field with Ctrl and Shift, and the selection; true if done
+    callback composer-key(string, bool, bool, int, int) -> bool;
+    // Where the cursor goes instead of a place that is not shown
+    callback composer-cursor(int) -> int;
+    in property <[ComposerQuote]> composer-quotes;
+    callback fold-quote(int);
 
     // Poll viewer & voting modal
     in-out property <bool> poll-open;
@@ -3672,6 +3981,8 @@ export component AppWindow inherits Window {
     in property <[MenuEntry]> menu-items;
     in-out property <bool> menu-open;
     in property <length> menu-x;
+    // The second menu of the entry with `more`
+    in property <[MenuEntry]> menu-more;
     in property <length> menu-y;
     callback menu-pick(string);
     // Quick reactions on top of a message's menu, the own one marked
@@ -3748,6 +4059,9 @@ export component AppWindow inherits Window {
     in property <string> confirm-ok;
     // A checkbox ("Удалить также у собеседника"), hidden when empty
     in property <string> confirm-check;
+    // The hint of a text field; "" for none
+    in property <string> confirm-field;
+    in-out property <string> confirm-value;
     in-out property <bool> confirm-checked;
     callback confirm-done(bool);
 
@@ -3763,6 +4077,7 @@ export component AppWindow inherits Window {
     callback open-pinned();
     callback want-sender-avatar(int);
     callback reveal-spoiler(int);
+    callback toggle-quote(int, int);
 
     // Emoji, sticker and saved GIF picker
     in-out property <bool> picker-open;
@@ -3818,6 +4133,23 @@ export component AppWindow inherits Window {
     // Rust clears the composer after a send; on failure the text comes back.
     public function set-composer(text: string) {
         composer.text = text;
+    }
+    // One step of the field's menu (see composer.rs) on the given selection.
+    public function edit-composer(action: string, anchor: int, cursor: int) {
+        if (action == "select-all") {
+            composer.select-all();
+        } else if (action == "copy") {
+            composer.copy();
+        } else if (action == "cut") {
+            composer.cut();
+        } else if (!(action == "paste" && root.paste-files())) {
+            composer.set-selection-offsets(anchor, cursor);
+            // "edit" is a paste too, of what Rust has put in its place.
+            if (action != "select") {
+                composer.paste();
+            }
+        }
+        composer.focus();
     }
     public function insert-picker-text(text: string, bytes: int) {
         composer.text = text;
@@ -5228,6 +5560,9 @@ export component AppWindow inherits Window {
                                     reveal-spoiler(id) => {
                                         root.reveal-spoiler(id);
                                     }
+                                    toggle-quote(id, block) => {
+                                        root.toggle-quote(id, block);
+                                    }
                                     select-mode: root.select-mode;
                                     pick(id) => {
                                         root.pick-message(id);
@@ -5672,6 +6007,23 @@ export component AppWindow inherits Window {
                             border-width: 1px;
                             border-color: composer.has-focus ? Theme.accent : transparent;
                             clip: true;
+                            // Below the field, which leaves right clicks to it.
+                            TouchArea {
+                                mouse-cursor: text;
+                                pointer-event(event) => {
+                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                        root.composer-menu(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                        composer.focus();
+                                    }
+                                }
+                            }
+                            for quote in root.composer-quotes: QuoteBlock {
+                                quote: quote;
+                                text-width: composer.width;
+                                scroll: composer-scroll.content-y;
+                                width: parent.width - 36px;
+                            }
                             if composer.text == "": Text {
                                 x: 14px;
                                 y: 10px;
@@ -5683,9 +6035,14 @@ export component AppWindow inherits Window {
                                 y: 10px;
                                 width: parent.width - 44px;
                                 height: parent.height - 20px;
+                                // A right click would drop the selection.
+                                focus-on-click: false;
                                 capture-key-pressed(event) => {
                                     if (event.text == Key.Return && !event.modifiers.shift) {
                                         root.send-text(composer.text);
+                                        return accept;
+                                    }
+                                    if (!event.modifiers.alt && root.composer-key(event.text, event.modifiers.control || event.modifiers.meta, event.modifiers.shift, composer.anchor-position-byte-offset, composer.cursor-position-byte-offset)) {
                                         return accept;
                                     }
                                     reject
@@ -5695,8 +6052,11 @@ export component AppWindow inherits Window {
                                     height: parent.height;
                                     content-height: max(self.height, composer.preferred-height);
                                     composer := TextInput {
-                                        width: composer-scroll.width;
+                                        x: 0;
+                                        // Quotes have an icon at the right.
+                                        width: composer-scroll.width - (root.composer-quotes.length > 0 ? 24px : 0px);
                                         height: max(composer-scroll.height, self.preferred-height);
+                                        font-family: "markup";
                                         single-line: false;
                                         wrap: word-wrap;
                                         color: Theme.text;
@@ -5708,6 +6068,12 @@ export component AppWindow inherits Window {
                                             root.composer-changed(self.text);
                                         }
                                         cursor-position-changed(cursor-pos) => {
+                                            let cursor = root.composer-cursor(self.cursor-position-byte-offset);
+                                            if (cursor != self.cursor-position-byte-offset) {
+                                                // This comes here again for the new place.
+                                                self.set-selection-offsets(self.anchor-position-byte-offset == self.cursor-position-byte-offset ? cursor : self.anchor-position-byte-offset, cursor);
+                                                return;
+                                            }
                                             if (cursor-pos.y + 22px + composer-scroll.content-y > composer-scroll.height) {
                                                 composer-scroll.content-y = max(composer-scroll.height - composer-scroll.content-height, composer-scroll.height - (cursor-pos.y + 22px));
                                             } else if (cursor-pos.y + composer-scroll.content-y < 0px) {
@@ -5715,6 +6081,16 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            for quote in root.composer-quotes: QuoteBlock {
+                                quote: quote;
+                                top: true;
+                                text-width: composer.width;
+                                scroll: composer-scroll.content-y;
+                                width: parent.width - 36px;
+                                fold => {
+                                    root.fold-quote(quote.at);
                                 }
                             }
                             // Drag the top edge to resize the composer height.
@@ -6908,10 +7284,20 @@ export component AppWindow inherits Window {
         close => {
             root.confirm-done(false);
         }
-        Text {
+        if root.confirm-text != "": Text {
             text: root.confirm-text;
             color: Theme.dim;
             wrap: word-wrap;
+        }
+        if root.confirm-field != "": Field {
+            placeholder: root.confirm-field;
+            text <=> root.confirm-value;
+            init => {
+                self.grab-focus();
+            }
+            accepted => {
+                root.confirm-done(true);
+            }
         }
 
         if root.confirm-check != "": Rectangle {
@@ -6963,7 +7349,14 @@ export component AppWindow inherits Window {
                 }
             }
 
-            DangerButton {
+            if root.confirm-field != "": Button {
+                text: root.confirm-ok;
+                width: 110px;
+                clicked => {
+                    root.confirm-done(true);
+                }
+            }
+            if root.confirm-field == "": DangerButton {
                 text: root.confirm-ok;
                 clicked => {
                     root.confirm-done(true);
@@ -7561,8 +7954,11 @@ export component AppWindow inherits Window {
             accept
         }
     }
-    if root.menu-open: Rectangle {
-        width: max(220px, 220px * Theme.scale);
+    if root.menu-open: menu := Rectangle {
+        property <bool> more-open;
+        property <length> more-y;
+        // Wider with shortcuts.
+        width: (root.menu-more.length > 0 ? 310px : 220px) * max(1, Theme.scale);
         height: menu-column.preferred-height + 10px;
         x: max(4px, min(root.menu-x, root.width - self.width - 4px));
         y: max(4px, min(root.menu-y, root.height - self.height - 4px));
@@ -7597,49 +7993,43 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            for entry in root.menu-items: Rectangle {
-                height: entry.id == "-" ? 9px : max(34px, 34px * Theme.scale);
-                if entry.id == "-": Rectangle {
-                    y: 4px;
-                    height: 1px;
-                    background: Theme.hover;
-                }
-                if entry.id != "-": Rectangle {
-                    border-radius: 6px;
-                    background: item-touch.has-hover ? Theme.hover : transparent;
-                    item-touch := TouchArea {
-                        clicked => {
-                            root.menu-open = false;
-                            root.menu-pick(entry.id);
-                        }
+            for entry[index] in root.menu-items: MenuRow {
+                entry: entry;
+                active: entry.more && menu.more-open;
+                changed hovered => {
+                    if (self.hovered) {
+                        menu.more-open = entry.more && !entry.disabled;
+                        menu.more-y = self.absolute-position.y;
                     }
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 10px;
-                        alignment: start;
-                        Path {
-                            width: 18px;
-                            height: 18px;
-                            y: (parent.height - self.height) / 2;
-                            viewbox-width: 24;
-                            viewbox-height: 24;
-                            commands: entry.icon;
-                            fill: transparent;
-                            stroke: entry.danger ? Theme.danger : Theme.dim;
-                            stroke-width: 1.8px;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
-                        }
-
-                        Text {
-                            text: entry.label;
-                            color: entry.danger ? Theme.danger : Theme.text;
-                            font-size: 15px * Theme.scale;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
+                }
+                pick => {
+                    // A second menu opens on hover, and on a click by touch.
+                    if (entry.more) {
+                        menu.more-open = true;
+                    } else {
+                        root.menu-open = false;
+                        root.menu-pick(entry.id);
+                    }
+                }
+            }
+        }
+        if menu.more-open: Rectangle {
+            property <bool> left: menu.x + menu.width + self.width > root.width;
+            x: (self.left ? max(4px - menu.x, 4px - self.width) : menu.width - 4px);
+            y: max(4px, min(menu.more-y - 5px, root.height - self.height - 4px)) - menu.y;
+            width: menu.width;
+            height: more-column.preferred-height;
+            background: Theme.menu;
+            border-radius: 10px;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000073;
+            more-column := VerticalLayout {
+                padding: 5px;
+                for entry in root.menu-more: MenuRow {
+                    entry: entry;
+                    pick => {
+                        root.menu-open = false;
+                        root.menu-pick(entry.id);
                     }
                 }
             }

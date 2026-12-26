@@ -263,24 +263,15 @@ impl TextParagraph {
             return;
         }
 
-        // Neutral gray fill (low alpha) on both themes — contrast against the page
-        // background carries the "this is code" cue. The border picks up the same hue
-        // but a higher alpha so the rounded outline stays visible against the fill.
-        // Pick brighter values on dark backgrounds (luminance of the text gives us
-        // that signal without poking at the window background).
+        // OXIGRAM patch: the look of the app's code blocks (BlockView in
+        // app.slint), without upstream's light outline.
         let fg_luminance = 0.299 * default_text_color.red() as f32
             + 0.587 * default_text_color.green() as f32
             + 0.114 * default_text_color.blue() as f32;
-        let fill = Color::from_argb_u8(28, 128, 128, 128);
-        let border = if fg_luminance > 140.0 {
-            Color::from_argb_u8(88, 170, 170, 170)
-        } else {
-            Color::from_argb_u8(56, 128, 128, 128)
-        };
-        // Border width and radius bounds are logical so that the capsule looks the
+        let fill = Color::from_argb_u8(if fg_luminance > 140.0 { 0x26 } else { 0x0f }, 0, 0, 0);
+        // Radius bounds are logical so that the capsule looks the
         // same at every DPI; the part of the radius derived from the capsule height
         // already scales with the (physical) font size.
-        const BORDER_WIDTH: LogicalLength = LogicalLength::new(1.0);
         const MIN_RADIUS: LogicalLength = LogicalLength::new(2.0);
         const MAX_RADIUS: LogicalLength = LogicalLength::new(5.0);
         // A touch of vertical padding above and below the cap-height / descender band
@@ -288,7 +279,6 @@ impl TextParagraph {
         const VERTICAL_PADDING_RATIO: f32 = 0.15;
 
         let scale_factor = item_renderer.scale_factor();
-        let border_width = BORDER_WIDTH * scale_factor;
 
         // Capsules only under lines that are drawn: lines past the visible-extent cut
         // (`overflow: elide` height limit or `max-lines`) don't render their glyphs either.
@@ -354,10 +344,7 @@ impl TextParagraph {
                 let Some(fill_brush) = item_renderer.platform_brush_for_color(&fill) else {
                     continue;
                 };
-                let border_brush = item_renderer
-                    .platform_brush_for_color(&border)
-                    .map(|brush| RectangleBorder { brush, width: border_width });
-                item_renderer.fill_rectangle(bg_rect, fill_brush, radius, border_brush);
+                item_renderer.fill_rectangle(bg_rect, fill_brush, radius, None);
             }
         }
     }
@@ -616,6 +603,8 @@ impl TextParagraph {
 
         // A decoration spans the whole run. Where a selection boundary cuts through it, the
         // renderer clip that cuts the glyphs cuts the rectangle too.
+        // OXIGRAM patch: lines are at least a pixel thick, as in Slint 1.19;
+        // thinner ones were rounded away on some lines of text.
         if glyph_run.style().underline.is_some() {
             item_renderer.fill_rectangle(
                 PhysicalRect::new(
@@ -624,7 +613,7 @@ impl TextParagraph {
                         para_y
                             + PhysicalLength::new(glyph_run.baseline() - metrics.underline_offset),
                     ),
-                    PhysicalSize::new(glyph_run.advance(), metrics.underline_size),
+                    PhysicalSize::new(glyph_run.advance(), metrics.underline_size.max(1.)),
                 ),
                 fill_brush.clone(),
                 PhysicalLength::zero(),
@@ -642,7 +631,7 @@ impl TextParagraph {
                                 glyph_run.baseline() - metrics.strikethrough_offset,
                             ),
                     ),
-                    PhysicalSize::new(glyph_run.advance(), metrics.strikethrough_size),
+                    PhysicalSize::new(glyph_run.advance(), metrics.strikethrough_size.max(1.)),
                 ),
                 fill_brush,
                 PhysicalLength::zero(),

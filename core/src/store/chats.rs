@@ -130,12 +130,13 @@ pub struct InlineButton {
 #[serde(rename_all = "camelCase")]
 pub struct Entity {
     /// "bold", "italic", "underline", "strike", "code", "pre", "spoiler",
-    /// "quote", "url", "textUrl", "mention", "mentionName", "hashtag",
+    /// "quote", "collapsedQuote", "url", "textUrl", "mention", "mentionName", "hashtag",
     /// "email", "phone", "command".
     pub kind: String,
     pub offset: i32,
     pub length: i32,
-    /// Target of a "textUrl", or the user ID of a "mentionName".
+    /// Target of a "textUrl", the user ID of a "mentionName", or the language
+    /// of a "pre".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
 }

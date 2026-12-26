@@ -39,14 +39,67 @@ impl core::fmt::Display for StyledTextFromMarkdownError {
 #[cfg(feature = "std")]
 impl std::error::Error for StyledTextFromMarkdownError {}
 
+// OXIGRAM patch: see `StyledText::style_typed` and `StyledText::next_edit`.
+#[cfg(feature = "std")]
+std::thread_local! {
+    pub(crate) static TYPED: core::cell::Cell<Option<TypedStyles>> = const { core::cell::Cell::new(None) };
+    pub(crate) static EDIT: core::cell::Cell<Option<Result<alloc::string::String, bool>>> = const { core::cell::Cell::new(None) };
+}
+#[cfg(feature = "std")]
+type TypedStyles = fn(&str) -> alloc::vec::Vec<i_slint_common::styled_text::FormattedSpan>;
+
 #[cfg(feature = "std")]
 impl StyledText {
+    /// OXIGRAM patch: `styles` formats the plain text of elements whose font
+    /// family is "markup", the message field among them. Text of the color 0
+    /// takes no room.
+    pub fn style_typed(styles: TypedStyles) {
+        TYPED.set(Some(styles));
+    }
+
+    /// OXIGRAM patch: what the next `paste()` of a text field does instead of
+    /// pasting: puts the text in place of the selection as one step of the
+    /// undo history, or undoes (`Err(false)`) or redoes (`Err(true)`) a step.
+    pub fn next_edit(edit: Result<alloc::string::String, bool>) {
+        EDIT.set(Some(edit));
+    }
+
     /// Creates styled text from plain text without applying markdown parsing.
     pub fn from_plain_text(text: &str) -> Self {
         Self {
             paragraphs: [i_slint_common::styled_text::paragraph_from_plain_text(text.into())]
                 .into(),
         }
+    }
+
+    /// OXIGRAM patch: the lines of `text[range]` with the given styles and links
+    /// (byte ranges of `text`). Message entities are ranges already and may
+    /// overlap, which markdown cannot always express.
+    pub fn from_spans(
+        text: &str,
+        range: core::ops::Range<usize>,
+        spans: &[i_slint_common::styled_text::FormattedSpan],
+        links: &[(core::ops::Range<usize>, alloc::string::String)],
+    ) -> Self {
+        use i_slint_common::styled_text::{FormattedSpan, StyledTextParagraph};
+        let mut next = range.start;
+        let paragraphs = text[range].split('\n').map(|line| {
+            let start = next;
+            next += line.len() + 1;
+            let clip = |r: &core::ops::Range<usize>| {
+                let r = r.start.max(start)..r.end.min(start + line.len());
+                (!r.is_empty()).then(|| r.start - start..r.end - start)
+            };
+            StyledTextParagraph {
+                text: line.into(),
+                formatting: spans
+                    .iter()
+                    .filter_map(|s| Some(FormattedSpan { range: clip(&s.range)?, style: s.style.clone() }))
+                    .collect(),
+                links: links.iter().filter_map(|(r, url)| Some((clip(r)?, url.clone()))).collect(),
+            }
+        });
+        Self { paragraphs: paragraphs.collect::<alloc::vec::Vec<_>>().as_slice().into() }
     }
 
     /// Parses markdown into styled text.

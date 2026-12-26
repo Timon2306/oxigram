@@ -1303,7 +1303,7 @@ pub async fn folders(tg: &Telegram, self_id: i64) -> Result<Vec<Folder>, UiError
 }
 
 /// Formatting spans the window knows how to draw; the rest are dropped.
-fn entities(list: &[tl::enums::MessageEntity]) -> Vec<cache::Entity> {
+pub(crate) fn entities(list: &[tl::enums::MessageEntity]) -> Vec<cache::Entity> {
     use tl::enums::MessageEntity as E;
     let span = |kind: &str, offset: i32, length: i32, target: Option<String>| cache::Entity {
         kind: kind.to_owned(),
@@ -1319,9 +1319,9 @@ fn entities(list: &[tl::enums::MessageEntity]) -> Vec<cache::Entity> {
                 E::Underline(e) => span("underline", e.offset, e.length, None),
                 E::Strike(e) => span("strike", e.offset, e.length, None),
                 E::Code(e) => span("code", e.offset, e.length, None),
-                E::Pre(e) => span("pre", e.offset, e.length, None),
+                E::Pre(e) => span("pre", e.offset, e.length, Some(e.language.clone()).filter(|l| !l.is_empty())),
                 E::Spoiler(e) => span("spoiler", e.offset, e.length, None),
-                E::Blockquote(e) => span("quote", e.offset, e.length, None),
+                E::Blockquote(e) => span(if e.collapsed { "collapsedQuote" } else { "quote" }, e.offset, e.length, None),
                 E::Url(e) => span("url", e.offset, e.length, None),
                 E::TextUrl(e) => span("textUrl", e.offset, e.length, Some(e.url.clone())),
                 E::Mention(e) => span("mention", e.offset, e.length, None),

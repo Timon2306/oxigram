@@ -2331,3 +2331,54 @@ msgstr "Приховані чати вимкнено"
 
 msgid "Could not set passcode"
 msgstr "Не вдалося задати код-пароль"
+
+msgid "Quote"
+msgstr "Цитата"
+
+msgid "Undo"
+msgstr "Скасувати"
+
+msgid "Redo"
+msgstr "Повторити"
+
+msgid "Cut"
+msgstr "Вирізати"
+
+msgid "Copy"
+msgstr "Копіювати"
+
+msgid "Paste"
+msgstr "Вставити"
+
+msgid "Formatting"
+msgstr "Форматування"
+
+msgid "Select All"
+msgstr "Вибрати все"
+
+msgid "Bold"
+msgstr "Жирний"
+
+msgid "Italic"
+msgstr "Курсив"
+
+msgid "Underline"
+msgstr "Підкреслений"
+
+msgid "Strikethrough"
+msgstr "Закреслений"
+
+msgid "Monospace"
+msgstr "Моноширинний"
+
+msgid "Spoiler"
+msgstr "Прихований"
+
+msgid "Add Link"
+msgstr "Додати посилання"
+
+msgid "Plain Text"
+msgstr "Без форматування"
+
+msgid "Address"
+msgstr "Адреса"

@@ -77,7 +77,6 @@ fn layout_shot() {
             multiline: true,
             tail: true,
             media: if i == 5 { "Фото".into() } else { "".into() },
-            linked: i == 1,
             buttons: if i == 2 {
                 let key = |text: &str, link: bool, row: i32, col: i32| crate::KeyButton { text: text.into(), link, row, col };
                 ModelRc::new(VecModel::from(vec![
@@ -90,7 +89,7 @@ fn layout_shot() {
             reply: i >= 2,
             reply_who: if i == 3 { "Вы".into() } else { "Иван Петров".into() },
             reply_text: "Текст сообщения, на которое ответили, длинный, чтобы обрезаться в одну строку".into(),
-            rich: if i == 1 {
+            blocks: if i == 1 {
                 let text = "Ссылки: example.com/page и скрытая ссылка, @durov, #новости 😀\n\n  Вторая строка (1. не список) *не жирный*";
                 let entities = [
                     oxigram_core::store::chats::Entity { kind: "url".into(), offset: 8, length: 16, target: None },
@@ -103,7 +102,7 @@ fn layout_shot() {
                     oxigram_core::store::chats::Entity { kind: "mention".into(), offset: 43, length: 6, target: None },
                     oxigram_core::store::chats::Entity { kind: "hashtag".into(), offset: 51, length: 8, target: None },
                 ];
-                slint::StyledText::from_markdown(&crate::links::markdown(text, &entities).unwrap()).unwrap()
+                ModelRc::new(VecModel::from(crate::links::rich(text, &entities, false, true).unwrap().1))
             } else {
                 Default::default()
             },

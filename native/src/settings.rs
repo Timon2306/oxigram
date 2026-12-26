@@ -306,7 +306,17 @@ pub fn apply_look(ui: &AppWindow) {
         return;
     };
     let theme = ui.global::<crate::Theme>();
-    theme.set_light(light);
+    if theme.get_light() != light {
+        theme.set_light(light);
+        // The colors of code are part of the text.
+        with_app(|app| {
+            for index in 0..app.messages.len() {
+                if app.messages[index].entities.iter().any(|e| e.kind == "pre") {
+                    app.refresh_row(index);
+                }
+            }
+        });
+    }
     theme.set_scale(ui_scale.unwrap_or_else(|| scale(&size)));
     ui.set_text_size_label(size_label(&size).into());
     ui.set_compact_mode(compact);
