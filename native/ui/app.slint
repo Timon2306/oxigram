@@ -1547,6 +1547,21 @@ component RichText inherits StyledText {
     link-color: root.outgoing ? #cfe7ff : Theme.accent;
 }
 
+// The bar at the left of a quote: a slice of a block with the same rounded
+// corners, as `clip` cuts only straight.
+component QuoteBar inherits Rectangle {
+    in property <bool> outgoing;
+    x: 0;
+    width: 3px;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: 16px;
+        border-radius: 8px;
+        background: root.outgoing ? #ffffff : Theme.accent;
+    }
+}
+
 component QuoteIcon inherits Icon {
     size: 13px;
     commands: "M3 5h8v8c0 3.500-2 6-6 6.500v-2.800c2-.4 3-1.700 3-3.700H3zM13 5h8v8c0 3.500-2 6-6 6.500v-2.800c2-.4 3-1.700 3-3.700h-5z";
@@ -1564,7 +1579,7 @@ component QuoteBlock inherits Rectangle {
     x: 6px;
     y: 10px + root.scroll + (root.quote.at > 0 ? above.preferred-height : 0px);
     height: lines.preferred-height;
-    border-radius: 4px;
+    border-radius: 8px;
     background: root.top ? transparent : #6ab3f31a;
     clip: true;
     above := Text {
@@ -1581,11 +1596,7 @@ component QuoteBlock inherits Rectangle {
         font-family: "markup";
         wrap: word-wrap;
     }
-    if !root.top: Rectangle {
-        x: 0;
-        width: 3px;
-        background: Theme.accent;
-    }
+    if !root.top: QuoteBar { }
     if !root.top: QuoteIcon {
         x: parent.width - self.width - 5px;
         y: 4px;
@@ -1687,14 +1698,12 @@ component BlockView inherits Rectangle {
     property <bool> folds: root.block.collapsed && (root.block.open || full.preferred-height > text.preferred-height);
     property <bool> plain: root.block.kind == BlockKind.plain;
     property <bool> code: root.block.kind == BlockKind.code;
-    border-radius: 4px;
+    border-radius: 8px;
     // Darker in the light look's blue bubbles, for the colors of code to show.
     background: root.plain ? transparent : root.code ? (!Theme.light ? #00000026 : root.outgoing ? #00000070 : #0000000f) : root.outgoing ? #ffffff1f : #6ab3f31a;
     clip: !root.plain;
-    if root.block.kind == BlockKind.quote: Rectangle {
-        x: 0;
-        width: 3px;
-        background: root.outgoing ? #ffffff : Theme.accent;
+    if root.block.kind == BlockKind.quote: QuoteBar {
+        outgoing: root.outgoing;
     }
     // Placed by hand, so that its height does not count for the block's.
     full := RichText {
@@ -1728,6 +1737,8 @@ component BlockView inherits Rectangle {
     header := Rectangle {
         y: 0;
         height: root.block.copy != "" ? 26px * Theme.scale : 0;
+        border-top-left-radius: 8px;
+        border-top-right-radius: 8px;
         background: root.code && !root.outgoing && Theme.light ? #0000000a : #0000001f;
         visible: root.block.copy != "";
         Text {
@@ -2020,14 +2031,11 @@ component MessageView inherits VerticalLayout {
                 // The quote of the answered message; a click jumps to it.
                 if root.m.reply: Rectangle {
                     height: 40px * Theme.scale;
-                    border-radius: 4px;
+                    border-radius: 8px;
                     background: root.m.outgoing ? #ffffff1f : #6ab3f31a;
                     clip: true;
-                    Rectangle {
-                        x: 0;
-                        width: 3px;
-                        height: parent.height;
-                        background: root.m.outgoing ? #ffffff : Theme.accent;
+                    QuoteBar {
+                        outgoing: root.m.outgoing;
                     }
                     Text {
                         x: 10px;
