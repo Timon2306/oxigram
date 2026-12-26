@@ -2331,3 +2331,12 @@ msgstr "Скрытые чаты выключены"
 
 msgid "Could not set passcode"
 msgstr "Не удалось задать код-пароль"
+
+msgid "Quote"
+msgstr "Цитата"
+
+msgid "Collapsed Quote"
+msgstr "Свёрнутая цитата"
+
+msgid "Remove Quote"
+msgstr "Убрать цитату"

@@ -199,12 +199,13 @@ pub async fn message_link(tg: &Telegram, peer_id: i64, message_id: i32) -> Resul
     Ok(link.link)
 }
 
+/// Returns the new text without its markup, and the formatting.
 pub async fn edit_message(
     tg: &Telegram,
     peer_id: i64,
     message_id: i32,
     text: &str,
-) -> Result<(), UiError> {
+) -> Result<(String, Vec<cache::Entity>), UiError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(UiError::new("MESSAGE_EMPTY", "message is empty"));
@@ -212,11 +213,12 @@ pub async fn edit_message(
     let handles = tg.handles().await?;
     let peer = resolve_peer(&handles, peer_id).await?;
     let (plain, entities) = crate::markup::parse(text);
+    let edited = (plain.clone(), chats::entities(&entities));
     let message = grammers_client::message::InputMessage::new()
         .text(plain)
         .fmt_entities(entities);
     handles.client.edit_message(peer, message_id, message).await?;
-    Ok(())
+    Ok(edited)
 }
 
 /// Deletes messages, for everyone or only for the user. In channels and

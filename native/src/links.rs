@@ -4,8 +4,8 @@
 //!
 //! The bubble draws such a message through Slint's `StyledText`, built from
 //! the message's entities. Where a link points is encoded in its target:
-//! `oxi-hidden:`, `oxi-mention:`, `oxi-user:` and `oxi-tag:` are handled here;
-//! anything else is a plain URL for the browser.
+//! `oxi-hidden:`, `oxi-mention:`, `oxi-user:`, `oxi-tag:` and `oxi-copy:` (code)
+//! are handled here; anything else is a plain URL for the browser.
 
 use i_slint_common::styled_text::{FormattedSpan, Style};
 use oxigram_core::actions;
@@ -147,6 +147,7 @@ pub fn copy_link(id: i32, action: &str) {
 /// are `masked` links are left out: they would lead to the mask.
 pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText, Vec<TextBlock>)> {
     let mut styles = Vec::new();
+    let mut links = Vec::new();
     let mut cuts = Vec::new();
     for entity in entities {
         let Some((start, end)) = byte_range(text, entity.offset, entity.length) else { continue };
@@ -155,20 +156,24 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText
             "italic" => Style::Emphasis,
             "underline" => Style::Underline,
             "strike" => Style::Strikethrough,
-            "code" => Style::Code,
-            "pre" => {
-                cuts.push((start, end, BlockKind::Code));
+            kind @ ("code" | "pre") => {
+                if kind == "pre" {
+                    cuts.push((start, end, BlockKind::Code, false));
+                }
+                // As in Telegram, a click on code copies it.
+                if !masked {
+                    links.push((start..end, format!("oxi-copy:{}", &text[start..end])));
+                }
                 Style::Code
             }
-            "quote" => {
-                cuts.push((start, end, BlockKind::Quote));
+            kind @ ("quote" | "collapsedQuote") => {
+                cuts.push((start, end, BlockKind::Quote, kind == "collapsedQuote"));
                 continue;
             }
             _ => continue,
         };
         styles.push(FormattedSpan { range: start..end, style });
     }
-    let mut links = Vec::new();
     if !masked {
         for (start, end, target, _) in spans(text, entities) {
             styles.push(FormattedSpan { range: start..end, style: Style::Link });
@@ -180,29 +185,36 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText
     }
 
     let mut blocks = Vec::new();
-    let mut push = |start: usize, end: usize, kind| {
+    let mut push = |start: usize, end: usize, kind, collapsed| {
         // The line breaks around a block are the gap between blocks.
         let part = &text[start..end];
         let start = start + part.len() - part.trim_start_matches('\n').len();
         let end = start + part.trim_matches('\n').len();
         if start < end {
             // A code block has a font of its own instead of styles.
-            let (styles, links) = if kind == BlockKind::Code { (&[][..], &[][..]) } else { (&styles[..], &links[..]) };
-            blocks.push(TextBlock { text: StyledText::from_spans(text, start..end, styles, links), kind });
+            let styles = if kind == BlockKind::Code { &[][..] } else { &styles[..] };
+            let text = StyledText::from_spans(text, start..end, styles, &links);
+            blocks.push(TextBlock { text, kind, collapsed, open: false });
         }
     };
-    cuts.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    cuts.sort_by_key(|&(start, end, ..)| (start, std::cmp::Reverse(end)));
     let mut at = 0;
-    for (start, end, kind) in cuts {
+    for (start, end, kind, collapsed) in cuts {
         // Code inside a quote stays part of the quote.
         if start >= at {
-            push(at, start, BlockKind::Plain);
-            push(start, end, kind);
+            push(at, start, BlockKind::Plain, false);
+            push(start, end, kind, collapsed);
             at = end;
         }
     }
-    push(at, text.len(), BlockKind::Plain);
+    push(at, text.len(), BlockKind::Plain, false);
     Some((StyledText::from_spans(text, 0..text.len(), &styles, &links), blocks))
+}
+
+/// The room quotes and code take beside their text (see BlockView).
+pub fn margin(blocks: &[TextBlock]) -> f32 {
+    let margin = |b: &TextBlock| if b.collapsed { 32.0 } else if b.kind != BlockKind::Plain { 18.0 } else { 0.0 };
+    blocks.iter().map(margin).fold(0.0, f32::max)
 }
 
 /// Asks before opening an address the user has not seen (hidden links,
@@ -229,6 +241,11 @@ fn open(target: &str) {
         {
             crate::polls::open(peer, msg_id);
         }
+    } else if let Some(code) = target.strip_prefix("oxi-copy:") {
+        if let Some(ui) = ui() {
+            ui.invoke_copy_text(code.into());
+        }
+        crate::menus::toast(tr!("Text copied"));
     } else if let Some(tag) = target.strip_prefix("oxi-tag:") {
         // As in Telegram Desktop: the hashtag is searched in this chat.
         if let Some(ui) = ui() {
@@ -322,7 +339,7 @@ mod tests {
     fn assert_rich(text: &str, entities: &[Entity], markdown: &str) {
         let (whole, blocks) = rich(text, entities, false).unwrap();
         assert_eq!(whole, StyledText::from_markdown(markdown).unwrap());
-        assert_eq!(blocks, [TextBlock { text: whole, kind: BlockKind::Plain }]);
+        assert_eq!(blocks, [TextBlock { text: whole, ..Default::default() }]);
     }
 
     #[test]
@@ -335,8 +352,8 @@ mod tests {
     fn styles_and_utf16_offsets() {
         // "😀 " is 3 UTF-16 units.
         assert_rich("😀 bold *x*", &[entity("bold", 3, 4, None)], "😀 **bold** \\*x\\*");
-        let styles = [entity("italic", 0, 1, None), entity("strike", 2, 1, None), entity("code", 4, 1, None), entity("underline", 6, 1, None)];
-        assert_rich("a b c d", &styles, "*a* ~~b~~ `c` <u>d</u>");
+        let styles = [entity("italic", 0, 1, None), entity("strike", 2, 1, None), entity("underline", 4, 1, None)];
+        assert_rich("a b c", &styles, "*a* ~~b~~ <u>c</u>");
         // A style over a line break goes on in the next line.
         assert_rich("ab\ncd", &[entity("bold", 1, 3, None)], "a**b**\n**c**d");
     }
@@ -352,12 +369,30 @@ mod tests {
         assert!(rich("▰▰▰▰▰", &[entity("mention", 0, 5, None)], true).is_none());
     }
 
+    /// Code that copies itself on a click.
+    fn code(text: &str, styles: &[FormattedSpan]) -> StyledText {
+        StyledText::from_spans(text, 0..text.len(), styles, &[(0..text.len(), format!("oxi-copy:{text}"))])
+    }
+
+    #[test]
+    fn code_is_copied_but_not_from_under_a_mask() {
+        let entities = [entity("code", 0, 1, None)];
+        let styles = [FormattedSpan { range: 0..1, style: Style::Code }];
+        assert_eq!(rich("c", &entities, false).unwrap().0, code("c", &styles));
+        assert_eq!(rich("c", &entities, true).unwrap().0, StyledText::from_markdown("`c`").unwrap());
+    }
+
     #[test]
     fn quotes_and_code_are_blocks() {
         let text = "hi\nquote\nlet a;\n\nend";
-        let entities = [entity("pre", 9, 6, None), entity("quote", 3, 5, None), entity("bold", 3, 5, None)];
+        let entities = [entity("pre", 9, 6, None), entity("collapsedQuote", 3, 5, None), entity("bold", 3, 5, None)];
         let (_, blocks) = rich(text, &entities, false).unwrap();
-        let block = |markdown: &str, kind| TextBlock { text: StyledText::from_markdown(markdown).unwrap(), kind };
+        let block = |markdown: &str, kind| TextBlock {
+            text: if kind == BlockKind::Code { code(markdown, &[]) } else { StyledText::from_markdown(markdown).unwrap() },
+            kind,
+            collapsed: kind == BlockKind::Quote,
+            open: false,
+        };
         assert_eq!(
             blocks,
             [

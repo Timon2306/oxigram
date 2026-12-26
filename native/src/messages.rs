@@ -3,6 +3,7 @@
 
 use oxigram_core::actions;
 use oxigram_core::chats;
+use oxigram_core::markup::{COLLAPSED_QUOTE, QUOTE, quote_mark};
 use oxigram_core::store::chats::{Entity, MessageRow};
 use oxigram_core::{tr, trn};
 use slint::{ModelRc, SharedString, VecModel};
@@ -278,12 +279,11 @@ pub(crate) fn send_text(text: SharedString) {
     };
     match compose {
         Compose::Edit(id) => {
-            let edited = text.trim().to_owned();
             run(
                 async move { actions::edit_message(tg(), peer, id, &text).await },
                 move |done| {
                     with_app(|app| match done {
-                        Ok(()) => app.set_edited(peer, id, edited),
+                        Ok((text, entities)) => app.set_edited(peer, id, text, entities),
                         Err(err) => failed(app, &err),
                     });
                 },
@@ -344,15 +344,15 @@ impl App {
         self.remove_ids(&[id]);
     }
 
-    /// Shows the text of an edit that Telegram accepted; the live `Edited`
-    /// update that follows brings the real formatting.
-    fn set_edited(&mut self, peer: i64, id: i32, text: String) {
+    /// Shows an edit that Telegram accepted before the live `Edited` update.
+    fn set_edited(&mut self, peer: i64, id: i32, text: String, entities: Vec<Entity>) {
         if self.chat != Some(peer) {
             return;
         }
         if let Some(index) = self.messages.iter().position(|m| m.id == id) {
             let m = &mut self.messages[index];
             m.text = text;
+            m.entities = entities;
             m.edited = true;
             self.refresh_row(index);
         }
@@ -384,11 +384,23 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
     at_unit.push(text.len());
     let byte_at = |unit: i32| at_unit[usize::try_from(unit).unwrap_or(0).min(at_unit.len() - 1)];
 
-    let mut inserts: Vec<(usize, &str, bool)> = Vec::new();
+    // Where a mark goes, and its order there: closing, of a quote, opening.
+    let mut inserts: Vec<(usize, &str, u8)> = Vec::new();
     for e in entities {
+        let quote = match e.kind.as_str() {
+            "quote" => QUOTE,
+            "collapsedQuote" => COLLAPSED_QUOTE,
+            _ => "",
+        };
+        if !quote.is_empty() {
+            let (start, end) = (byte_at(e.offset), byte_at(e.offset.saturating_add(e.length)));
+            inserts.push((start, quote, 1));
+            inserts.extend(text[start..end].match_indices('\n').map(|(at, _)| (start + at + 1, quote, 1)));
+            continue;
+        }
         let Some(mark) = mark(&e.kind) else { continue };
-        inserts.push((byte_at(e.offset), mark, true));
-        inserts.push((byte_at(e.offset.saturating_add(e.length)), mark, false));
+        inserts.push((byte_at(e.offset), mark, 2));
+        inserts.push((byte_at(e.offset.saturating_add(e.length)), mark, 0));
     }
     // Back to front, so earlier positions stay valid; at one position the
     // opening mark is applied first and so ends up after the closing one.
@@ -398,6 +410,40 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
         out.insert_str(at, mark);
     }
     out
+}
+
+/// Puts `mark` before the lines from byte `from` to `to` (and the rest of the
+/// quote they are in) instead of their own mark; "" takes the quote off.
+/// Returns the text and where these lines end.
+pub(crate) fn set_quote(text: &str, from: usize, to: usize, mark: &str) -> (String, usize) {
+    let line_of = |at: usize| text.bytes().take(at).filter(|b| *b == b'\n').count();
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let (mut first, mut last) = (line_of(from), line_of(to));
+    let old = quote_mark(&lines[first]);
+    if !old.is_empty() {
+        while first > 0 && quote_mark(&lines[first - 1]) == old {
+            first -= 1;
+        }
+        while lines.get(last + 1).is_some_and(|line| quote_mark(line) == old) {
+            last += 1;
+        }
+    }
+    for line in &mut lines[first..=last] {
+        *line = format!("{mark}{}", &line[quote_mark(line).len()..]);
+    }
+    (lines.join("\n"), lines[..=last].join("\n").len())
+}
+
+/// An entry of the composer's menu: quotes the lines at the selection.
+pub(crate) fn composer_action(from: i32, to: i32, action: &str) {
+    let Some(ui) = ui() else { return };
+    let mark = match action {
+        "quote" => QUOTE,
+        "quote-collapsed" => COLLAPSED_QUOTE,
+        _ => "",
+    };
+    let (text, end) = set_quote(&ui.get_composer_text(), from.max(0) as usize, to.max(0) as usize, mark);
+    ui.invoke_insert_picker_text(text.into(), end as i32);
 }
 
 #[cfg(test)]
@@ -423,6 +469,20 @@ mod tests {
     fn nested_and_adjacent_spans() {
         let e = [entity("bold", 0, 3), entity("code", 0, 3), entity("strike", 3, 2)];
         assert_eq!(to_markup("abcde", &e), "`**abc`**~~de~~");
+    }
+
+    #[test]
+    fn quotes_come_back_line_by_line() {
+        let e = [entity("collapsedQuote", 2, 3), entity("bold", 2, 1), entity("quote", 6, 1)];
+        assert_eq!(to_markup("a\nb\nc\nd", &e), "a\n>> **b**\n>> c\n> d");
+    }
+
+    #[test]
+    fn quoting_takes_whole_lines_and_quotes() {
+        assert_eq!(set_quote("a\nbc\nd", 3, 5, QUOTE), ("a\n> bc\n> d".into(), 10));
+        // The cursor in one line of a quote changes all of it.
+        assert_eq!(set_quote("a\n> b\n> c\nd", 4, 4, COLLAPSED_QUOTE), ("a\n>> b\n>> c\nd".into(), 11));
+        assert_eq!(set_quote(">> b\n>> c", 9, 9, ""), ("b\nc".into(), 3));
     }
 
     #[test]

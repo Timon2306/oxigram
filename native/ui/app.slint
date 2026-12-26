@@ -49,6 +49,9 @@ export enum BlockKind { plain, quote, code }
 export struct TextBlock {
     text: styled-text,
     kind: BlockKind,
+    // A quote shown in three lines until it is clicked, and whether it was
+    collapsed: bool,
+    open: bool,
 }
 
 // An inline button under a message, and a row of them.
@@ -284,6 +287,8 @@ export struct MessageItem {
     // when it is plain
     rich: styled-text,
     blocks: [TextBlock],
+    // Beside the text of the widest kind of block
+    block-margin: length,
     // A reply: who wrote the answered message and a line of it
     reply: bool,
     reply-who: string,
@@ -1529,6 +1534,11 @@ component BlockView inherits Rectangle {
     in property <TextBlock> block;
     in property <bool> outgoing;
     callback link-clicked(string);
+    callback toggle();
+    callback context(length, length);
+    callback wheel(length);
+    // Three lines or fewer have nothing to open.
+    property <bool> folds: root.block.collapsed && (root.block.open || full.preferred-height > text.preferred-height);
     property <bool> plain: root.block.kind == BlockKind.plain;
     property <bool> code: root.block.kind == BlockKind.code;
     border-radius: 4px;
@@ -1539,12 +1549,43 @@ component BlockView inherits Rectangle {
         width: 3px;
         background: root.outgoing ? #ffffff : Theme.accent;
     }
+    // Placed by hand, so that its height does not count for the block's.
+    full := RichText {
+        x: 0;
+        y: 0;
+        width: text.width;
+        text: root.block.collapsed ? root.block.text : @markdown("");
+        visible: false;
+    }
+    if root.folds: TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggle();
+        }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        scroll-event(event) => {
+            root.wheel(event.delta-y);
+            accept
+        }
+    }
+    if root.folds: StrokeIcon {
+        x: parent.width - self.width - 5px;
+        y: parent.height - self.height - 5px;
+        size: 14px;
+        tint: root.outgoing ? #ffffff : Theme.accent;
+        commands: root.block.open ? "M5 15l7-7 7 7" : "M5 9l7 7 7-7";
+    }
     VerticalLayout {
         padding: root.plain ? 0 : 4px;
         padding-left: root.plain ? 0 : 10px;
-        padding-right: root.plain ? 0 : 8px;
-        RichText {
+        padding-right: root.plain ? 0 : root.block.collapsed ? 22px : 8px;
+        text := RichText {
             text: root.block.text;
+            max-lines: root.block.collapsed && !root.block.open ? 3 : 0;
             outgoing: root.outgoing;
             default-font-family: root.code ? "monospace" : "";
             default-font-size: (root.code ? 13.2px : 15.5px) * Theme.scale;
@@ -1584,6 +1625,8 @@ component MessageView inherits VerticalLayout {
     callback want-emoji(string);
     callback want-sender-avatar(int);
     callback reveal-spoiler(int);
+    // A click on a collapsed quote: message id, block.
+    callback toggle-quote(int, int);
     // Selection mode: a click on the bubble picks it instead of acting.
     in property <bool> select-mode;
     callback pick(int);
@@ -1641,8 +1684,7 @@ component MessageView inherits VerticalLayout {
             // Room for text inside the widest bubble.
             property <length> max-text: (self.has-media ? self.mw + 2 * self.mpad : root.max-bubble) - 2 * self.pad-x;
             property <length> meta-w: meta-probe.preferred-width + 10px;
-            // Quotes and code have margins of 18px.
-            property <length> text-w: root.m.blocks.length == 0 ? measure.preferred-width : rich-measure.preferred-width + (root.m.blocks.length == 1 && root.m.blocks[0].kind == BlockKind.plain ? 0px : 18px);
+            property <length> text-w: root.m.blocks.length == 0 ? measure.preferred-width : rich-measure.preferred-width + root.m.block-margin;
             // A short single line keeps the time on the same line, as Telegram does.
             property <bool> inline: !root.m.multiline && root.m.text != "" && self.text-w + self.meta-w <= self.max-text;
             property <length> content: max(self.inline ? self.text-w + self.meta-w : min(self.text-w, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
@@ -1929,9 +1971,24 @@ component MessageView inherits VerticalLayout {
                     color: root.m.outgoing ? Theme.text-out : Theme.text;
                     font-size: 15.5px * Theme.scale;
                 }
-                for block in bubble.inline || root.selecting ? [] : root.m.blocks: BlockView {
+                for block[index] in bubble.inline || root.selecting ? [] : root.m.blocks: BlockView {
                     block: block;
                     outgoing: root.m.outgoing;
+                    toggle => {
+                        if (root.select-mode) {
+                            root.pick(root.m.id);
+                        } else if (root.m.has-spoiler && !root.m.spoiler-revealed) {
+                            root.reveal-spoiler(root.m.id);
+                        } else {
+                            root.toggle-quote(root.m.id, index);
+                        }
+                    }
+                    context(x, y) => {
+                        root.context(x, y);
+                    }
+                    wheel(dy) => {
+                        root.wheel(dy);
+                    }
                     link-clicked(link) => {
                         if (!root.select-mode) {
                             root.open-link(link);
@@ -3664,6 +3721,8 @@ export component AppWindow inherits Window {
     in-out property <bool> composer-expanded: false;
     in-out property <string> composer-text <=> composer.text;
     callback composer-changed(string);
+    // A right click in the message field: selection (anchor, cursor), position
+    callback composer-menu(int, int, length, length);
 
     // Poll viewer & voting modal
     in-out property <bool> poll-open;
@@ -3815,6 +3874,7 @@ export component AppWindow inherits Window {
     callback open-pinned();
     callback want-sender-avatar(int);
     callback reveal-spoiler(int);
+    callback toggle-quote(int, int);
 
     // Emoji, sticker and saved GIF picker
     in-out property <bool> picker-open;
@@ -5280,6 +5340,9 @@ export component AppWindow inherits Window {
                                     reveal-spoiler(id) => {
                                         root.reveal-spoiler(id);
                                     }
+                                    toggle-quote(id, block) => {
+                                        root.toggle-quote(id, block);
+                                    }
                                     select-mode: root.select-mode;
                                     pick(id) => {
                                         root.pick-message(id);
@@ -5724,6 +5787,17 @@ export component AppWindow inherits Window {
                             border-width: 1px;
                             border-color: composer.has-focus ? Theme.accent : transparent;
                             clip: true;
+                            // Below the field, which leaves right clicks to it.
+                            TouchArea {
+                                mouse-cursor: text;
+                                pointer-event(event) => {
+                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down && composer.text != "") {
+                                        root.composer-menu(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                        composer.focus();
+                                    }
+                                }
+                            }
                             if composer.text == "": Text {
                                 x: 14px;
                                 y: 10px;
@@ -5735,6 +5809,8 @@ export component AppWindow inherits Window {
                                 y: 10px;
                                 width: parent.width - 44px;
                                 height: parent.height - 20px;
+                                // A right click would drop the selection.
+                                focus-on-click: false;
                                 capture-key-pressed(event) => {
                                     if (event.text == Key.Return && !event.modifiers.shift) {
                                         root.send-text(composer.text);

@@ -130,7 +130,7 @@ pub struct InlineButton {
 #[serde(rename_all = "camelCase")]
 pub struct Entity {
     /// "bold", "italic", "underline", "strike", "code", "pre", "spoiler",
-    /// "quote", "url", "textUrl", "mention", "mentionName", "hashtag",
+    /// "quote", "collapsedQuote", "url", "textUrl", "mention", "mentionName", "hashtag",
     /// "email", "phone", "command".
     pub kind: String,
     pub offset: i32,

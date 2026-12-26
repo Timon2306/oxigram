@@ -3,6 +3,7 @@
 use slint::{ModelRc, VecModel};
 
 use crate::{AppWindow, MenuEntry, menus, messages, with_app};
+use oxigram_core::markup::{self, quote_mark};
 use oxigram_core::tr;
 
 // 24x24 stroke icons, the same paths as the web client's context menu.
@@ -20,6 +21,10 @@ const REPLY: &str = "M10 7 4 12l6 5v-3c5 0 8 1 10 5 0-6-3-10-10-10V7z";
 /// A text cursor between selection handles.
 const SELECT: &str = "M9 4h6M9 20h6M12 4v16";
 pub(crate) const COPY: &str = "M8 8h11v12H8zM5 16V4h11";
+/// Lines beside a bar; the collapsed one ends in an arrow.
+const QUOTE: &str = "M5 5v14M10 7h9M10 12h9M10 17h6";
+const QUOTE_COLLAPSED: &str = "M5 5v14M10 7h9M10 12h9M12 16l2.5 2.5L17 16";
+const UNQUOTE: &str = "M6 6l12 12M18 6 6 18";
 const LINK: &str = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71";
 const EDIT: &str = "M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4";
 pub(crate) const FORWARD: &str = "M14 7l6 5-6 5v-3c-5 0-8 1-10 5 0-6 3-10 10-10V7z";
@@ -40,6 +45,8 @@ pub(crate) enum MenuTarget {
     Viewer(i32),
     /// A folder tab (1-based index; 0 is "All Chats").
     Folder(i32),
+    /// The message field: the selection, in bytes of its text.
+    Composer(i32, i32),
 }
 
 pub(crate) fn entry(id: &str, label: &str, icon: &str) -> MenuEntry {
@@ -168,6 +175,25 @@ pub fn wire(ui: &AppWindow) {
         }
     });
 
+    ui.on_composer_menu(|anchor, cursor, x, y| {
+        let Some(ui) = crate::ui() else { return };
+        let (from, to) = (anchor.min(cursor), anchor.max(cursor));
+        let text = ui.get_composer_text();
+        let line = text.as_bytes()[..from.max(0) as usize].iter().rposition(|b| *b == b'\n').map_or(0, |at| at + 1);
+        let mark = quote_mark(&text[line..]);
+        let mut items = Vec::new();
+        if mark != markup::QUOTE {
+            items.push(entry("quote", &tr!("Quote"), QUOTE));
+        }
+        if mark != markup::COLLAPSED_QUOTE {
+            items.push(entry("quote-collapsed", &tr!("Collapsed Quote"), QUOTE_COLLAPSED));
+        }
+        if !mark.is_empty() {
+            items.push(entry("unquote", &tr!("Remove Quote"), UNQUOTE));
+        }
+        show(items, MenuTarget::Composer(from, to), x, y);
+    });
+
     ui.on_menu_pick(|id| {
         let target = with_app(|app| app.menu_target.take()).flatten();
         match target {
@@ -179,6 +205,7 @@ pub fn wire(ui: &AppWindow) {
             Some(MenuTarget::Message(message)) => messages::message_action(message, id),
             Some(MenuTarget::Viewer(message)) => crate::pictures::viewer_action(message, id.as_str()),
             Some(MenuTarget::Folder(index)) => crate::folders::menu_action(index, id.as_str()),
+            Some(MenuTarget::Composer(from, to)) => messages::composer_action(from, to, id.as_str()),
             None => {}
         }
     });

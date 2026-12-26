@@ -1,6 +1,7 @@
 //! Telegram Desktop's typing shortcuts for formatting: `**bold**`,
 //! `__italic__`, `~~strike~~`, `||spoiler||`, `` `code` `` and
-//! ```` ```pre``` ````. The markers are removed and become entities, whose
+//! ```` ```pre``` ````; lines after `> ` are a quote, after `>> ` a collapsed
+//! one. The markers are removed and become entities, whose
 //! offsets count UTF-16 units as Telegram expects.
 
 use grammers_client::tl;
@@ -15,6 +16,28 @@ const MARKERS: [(&str, Kind); 6] = [
     ("`", Kind::Code),
 ];
 
+/// What each line of a quote, or of a collapsed one, starts with.
+pub const QUOTE: &str = "> ";
+pub const COLLAPSED_QUOTE: &str = ">> ";
+
+/// The mark of a quote a line starts with, or "".
+pub fn quote_mark(line: &str) -> &'static str {
+    [QUOTE, COLLAPSED_QUOTE].into_iter().find(|mark| line.starts_with(mark)).unwrap_or_default()
+}
+
+/// The quote `text` starts with: its mark, its text and what follows it.
+fn split_quote(text: &str) -> Option<(&'static str, String, &str)> {
+    let mark = Some(quote_mark(text)).filter(|mark| !mark.is_empty())?;
+    let lines: Vec<&str> = text
+        .split('\n')
+        // The space after the mark of an empty last line is trimmed on sending.
+        .map_while(|line| line.strip_prefix(mark).or((line == mark.trim_end()).then_some("")))
+        .collect();
+    let len = lines.iter().map(|line| mark.len() + line.len() + 1).sum::<usize>() - 1;
+    let quote = lines.join("\n").trim_end().to_owned();
+    (!quote.is_empty()).then(|| (mark, quote, text.get(len..).unwrap_or_default()))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Bold,
@@ -27,6 +50,11 @@ enum Kind {
 
 /// Splits `text` into the plain text to send and its formatting.
 pub fn parse(text: &str) -> (String, Vec<tl::enums::MessageEntity>) {
+    parse_part(text, true)
+}
+
+/// `quotes`: false inside a quote, since Telegram does not nest them.
+fn parse_part(text: &str, quotes: bool) -> (String, Vec<tl::enums::MessageEntity>) {
     let mut out = String::with_capacity(text.len());
     let mut units: i32 = 0; // UTF-16 length of `out`
     let mut open: Vec<(Kind, i32)> = Vec::new();
@@ -65,6 +93,22 @@ pub fn parse(text: &str) -> (String, Vec<tl::enums::MessageEntity>) {
                 }
                 continue;
             }
+        }
+
+        let line_start = matches!(text[..text.len() - rest.len()].chars().next_back(), None | Some('\n'));
+        if quotes && line_start && let Some((mark, quote, after)) = split_quote(rest) {
+            let (quote, inner) = parse_part(&quote, false);
+            let length = utf16_len(&quote);
+            let collapsed = mark == COLLAPSED_QUOTE;
+            entities.push(tl::types::MessageEntityBlockquote { collapsed, offset: units, length }.into());
+            entities.extend(inner.into_iter().map(|mut entity| {
+                shift_after(&mut entity, 0, units);
+                entity
+            }));
+            out.push_str(&quote);
+            units += length;
+            rest = after;
+            continue;
         }
 
         if let Some(&(marker, kind)) = MARKERS.iter().find(|(m, _)| rest.starts_with(m)) {
@@ -159,6 +203,7 @@ fn offset_of(entity: &tl::enums::MessageEntity) -> i32 {
         E::Spoiler(e) => e.offset,
         E::Code(e) => e.offset,
         E::Pre(e) => e.offset,
+        E::Blockquote(e) => e.offset,
         _ => 0,
     }
 }
@@ -173,6 +218,7 @@ fn shift_after(entity: &mut tl::enums::MessageEntity, at: i32, by: i32) {
         E::Spoiler(e) => &mut e.offset,
         E::Code(e) => &mut e.offset,
         E::Pre(e) => &mut e.offset,
+        E::Blockquote(e) => &mut e.offset,
         _ => return,
     };
     if *offset >= at {
@@ -196,6 +242,7 @@ mod tests {
                 E::Spoiler(e) => ("spoiler", e.offset, e.length),
                 E::Code(e) => ("code", e.offset, e.length),
                 E::Pre(e) => ("pre", e.offset, e.length),
+                E::Blockquote(e) => (if e.collapsed { "collapsed" } else { "quote" }, e.offset, e.length),
                 _ => ("other", 0, 0),
             })
             .collect();
@@ -231,6 +278,22 @@ mod tests {
             spans("```rust\nfn main() {}\n```"),
             ("fn main() {}\n".into(), vec![("pre", 0, 13)])
         );
+    }
+
+    #[test]
+    fn quotes_take_whole_lines() {
+        assert_eq!(
+            spans("hi\n> 😀 **a**\n> \n> b\n>> c\nend"),
+            ("hi\n😀 a\n\nb\nc\nend".into(), vec![("quote", 3, 7), ("bold", 6, 1), ("collapsed", 11, 1)])
+        );
+        assert_eq!(spans(">> a\n>>"), ("a".into(), vec![("collapsed", 0, 1)]));
+        // Marks opened before a quote and never closed do not shift it.
+        assert_eq!(spans("2 ** 3\n> a ** b"), ("2 ** 3\na ** b".into(), vec![("quote", 7, 6)]));
+        // Not at the start of a line, without a space, empty, in code.
+        for text in ["a > b", ">_<", ">>> 1", "> "] {
+            assert_eq!(spans(text), (text.into(), vec![]));
+        }
+        assert_eq!(spans("```\n> a```"), ("\n> a".into(), vec![("pre", 0, 4)]));
     }
 
     #[test]

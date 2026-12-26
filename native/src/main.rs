@@ -169,6 +169,8 @@ struct App {
     bot_menu: bot_menu::BotMenu,
     /// Message IDs whose spoiler mask was tapped open during this chat session.
     revealed_spoilers: HashSet<i32>,
+    /// Collapsed quotes the user opened: chat, message, block.
+    open_quotes: HashSet<(i64, i32, usize)>,
     /// Visited chats for Mouse 4 / Mouse 5 back/forward navigation.
     nav_history: ChatHistory,
     export_peer: Option<i64>,
@@ -358,6 +360,7 @@ fn main() {
             pinned: pinned::Pinned::default(),
             bot_menu: bot_menu::BotMenu::default(),
             revealed_spoilers: HashSet::new(),
+            open_quotes: HashSet::new(),
             nav_history: ChatHistory::default(),
             export_peer: None,
             dialogs_epoch: 0,
@@ -480,6 +483,16 @@ fn main() {
             {
                 app.refresh_row(index);
             }
+        });
+    });
+    ui.on_toggle_quote(|id, block| {
+        with_app(|app| {
+            let Some(index) = app.messages.iter().position(|m| m.id == id) else { return };
+            let quote = (app.messages[index].peer_id, id, block as usize);
+            if !app.open_quotes.remove(&quote) {
+                app.open_quotes.insert(quote);
+            }
+            app.refresh_row(index);
         });
     });
 
@@ -1696,10 +1709,13 @@ impl App {
         let reaction_rows = self.reaction_rows(&parts);
         // An album is formatted when one of its messages has all of the caption.
         let mut captions = parts.iter().filter(|p| !p.text.is_empty());
-        let (rich, blocks) = match (captions.next(), captions.next()) {
+        let (rich, mut blocks) = match (captions.next(), captions.next()) {
             (Some(p), None) => links::rich(&text, &p.entities, masked).unwrap_or_default(),
             _ => Default::default(),
         };
+        for (index, block) in blocks.iter_mut().enumerate() {
+            block.open = self.open_quotes.contains(&(m.peer_id, m.id, index));
+        }
         let file_items: Vec<FileItem> = parts.iter().filter(|p| files::is_file(p)).map(|p| files::item(p)).collect();
         let track = audio::item(m);
         let has_reactions = parts.iter().any(|p| !p.reactions.is_empty());
@@ -1728,6 +1744,7 @@ impl App {
             wave: track.wave.into(),
             files: ModelRc::new(VecModel::from(file_items)),
             rich,
+            block_margin: links::margin(&blocks),
             blocks: ModelRc::new(VecModel::from(blocks)),
             reply: quote.is_some(),
             reply_who: quote.as_ref().map(|q| q.0.clone()).unwrap_or_default().into(),
