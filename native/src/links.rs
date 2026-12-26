@@ -13,7 +13,7 @@ use oxigram_core::tr;
 use oxigram_core::store::chats::{Entity, MessageRow};
 use slint::StyledText;
 
-use crate::{BlockKind, TextBlock, format, run, tg, ui, with_app};
+use crate::{BlockKind, TextBlock, code, format, run, tg, ui, with_app};
 
 /// A link in a message, for "Копировать ссылку".
 pub struct Link {
@@ -144,8 +144,9 @@ pub fn copy_link(id: i32, action: &str) {
 /// The text as drawn with formatting: whole (to measure it, and for a single
 /// line) and cut into blocks at quotes and code. `None` when there is nothing
 /// to format (it is then drawn as plain text, which is cheaper). While spoilers
-/// are `masked` links are left out: they would lead to the mask.
-pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText, Vec<TextBlock>)> {
+/// are `masked` links are left out: they would lead to the mask. `dark` picks
+/// the colors of code (see code.rs).
+pub fn rich(text: &str, entities: &[Entity], masked: bool, dark: bool) -> Option<(StyledText, Vec<TextBlock>)> {
     let mut styles = Vec::new();
     let mut links = Vec::new();
     let mut cuts = Vec::new();
@@ -158,7 +159,7 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText
             "strike" => Style::Strikethrough,
             kind @ ("code" | "pre") => {
                 if kind == "pre" {
-                    cuts.push((start, end, BlockKind::Code, false));
+                    cuts.push((start, end, BlockKind::Code, false, entity.target.as_deref().unwrap_or_default()));
                 }
                 // As in Telegram, a click on code copies it.
                 if !masked {
@@ -167,7 +168,7 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText
                 Style::Code
             }
             kind @ ("quote" | "collapsedQuote") => {
-                cuts.push((start, end, BlockKind::Quote, kind == "collapsedQuote"));
+                cuts.push((start, end, BlockKind::Quote, kind == "collapsedQuote", ""));
                 continue;
             }
             _ => continue,
@@ -185,29 +186,36 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool) -> Option<(StyledText
     }
 
     let mut blocks = Vec::new();
-    let mut push = |start: usize, end: usize, kind, collapsed| {
+    let mut push = |start: usize, end: usize, kind, collapsed, language: &str| {
         // The line breaks around a block are the gap between blocks.
         let part = &text[start..end];
         let start = start + part.len() - part.trim_start_matches('\n').len();
         let end = start + part.trim_matches('\n').len();
         if start < end {
-            // A code block has a font of its own instead of styles.
-            let styles = if kind == BlockKind::Code { &[][..] } else { &styles[..] };
-            let text = StyledText::from_spans(text, start..end, styles, &links);
-            blocks.push(TextBlock { text, kind, collapsed, open: false });
+            let mut block = TextBlock { kind, collapsed, ..Default::default() };
+            // A code block has a font and colors of its own instead of styles.
+            if kind == BlockKind::Code && !masked {
+                block.title = if language.is_empty() { tr!("Code") } else { code::title(language).to_owned() }.into();
+                block.copy = format!("oxi-copy:{}", &text[start..end]).into();
+                block.text = StyledText::from_spans(text, start..end, &code::colors(language, text, start..end, dark), &links);
+            } else {
+                let styles = if kind == BlockKind::Code { &[][..] } else { &styles[..] };
+                block.text = StyledText::from_spans(text, start..end, styles, &links);
+            }
+            blocks.push(block);
         }
     };
     cuts.sort_by_key(|&(start, end, ..)| (start, std::cmp::Reverse(end)));
     let mut at = 0;
-    for (start, end, kind, collapsed) in cuts {
+    for (start, end, kind, collapsed, language) in cuts {
         // Code inside a quote stays part of the quote.
         if start >= at {
-            push(at, start, BlockKind::Plain, false);
-            push(start, end, kind, collapsed);
+            push(at, start, BlockKind::Plain, false, "");
+            push(start, end, kind, collapsed, language);
             at = end;
         }
     }
-    push(at, text.len(), BlockKind::Plain, false);
+    push(at, text.len(), BlockKind::Plain, false, "");
     Some((StyledText::from_spans(text, 0..text.len(), &styles, &links), blocks))
 }
 
@@ -337,15 +345,15 @@ mod tests {
 
     /// The whole text, formatted, as Slint's markdown would make it.
     fn assert_rich(text: &str, entities: &[Entity], markdown: &str) {
-        let (whole, blocks) = rich(text, entities, false).unwrap();
+        let (whole, blocks) = rich(text, entities, false, true).unwrap();
         assert_eq!(whole, StyledText::from_markdown(markdown).unwrap());
         assert_eq!(blocks, [TextBlock { text: whole, ..Default::default() }]);
     }
 
     #[test]
     fn plain_text_is_not_rich() {
-        assert!(rich("hello *world*", &[], false).is_none());
-        assert!(rich("+49 123", &[entity("phone", 0, 7, None)], false).is_none());
+        assert!(rich("hello *world*", &[], false, true).is_none());
+        assert!(rich("+49 123", &[entity("phone", 0, 7, None)], false, true).is_none());
     }
 
     #[test]
@@ -366,11 +374,11 @@ mod tests {
         // Text equal to the address opens directly.
         assert_rich("x.org/a", &[entity("textUrl", 0, 7, Some("https://x.org/a"))], "[x.org/a](<https://x.org/a>)");
         // Behind a mask only the formatting stays.
-        assert!(rich("▰▰▰▰▰", &[entity("mention", 0, 5, None)], true).is_none());
+        assert!(rich("▰▰▰▰▰", &[entity("mention", 0, 5, None)], true, true).is_none());
     }
 
     /// Code that copies itself on a click.
-    fn code(text: &str, styles: &[FormattedSpan]) -> StyledText {
+    fn copied(text: &str, styles: &[FormattedSpan]) -> StyledText {
         StyledText::from_spans(text, 0..text.len(), styles, &[(0..text.len(), format!("oxi-copy:{text}"))])
     }
 
@@ -378,19 +386,23 @@ mod tests {
     fn code_is_copied_but_not_from_under_a_mask() {
         let entities = [entity("code", 0, 1, None)];
         let styles = [FormattedSpan { range: 0..1, style: Style::Code }];
-        assert_eq!(rich("c", &entities, false).unwrap().0, code("c", &styles));
-        assert_eq!(rich("c", &entities, true).unwrap().0, StyledText::from_markdown("`c`").unwrap());
+        assert_eq!(rich("c", &entities, false, true).unwrap().0, copied("c", &styles));
+        assert_eq!(rich("c", &entities, true, true).unwrap().0, StyledText::from_markdown("`c`").unwrap());
     }
 
     #[test]
     fn quotes_and_code_are_blocks() {
         let text = "hi\nquote\nlet a;\n\nend";
-        let entities = [entity("pre", 9, 6, None), entity("collapsedQuote", 3, 5, None), entity("bold", 3, 5, None)];
-        let (_, blocks) = rich(text, &entities, false).unwrap();
+        let entities = [entity("pre", 9, 6, Some("js")), entity("collapsedQuote", 3, 5, None), entity("bold", 3, 5, None)];
+        let (_, blocks) = rich(text, &entities, false, true).unwrap();
+        let keyword = code::colors("js", "let a;", 0..6, true);
+        assert_eq!(keyword.len(), 1);
         let block = |markdown: &str, kind| TextBlock {
-            text: if kind == BlockKind::Code { code(markdown, &[]) } else { StyledText::from_markdown(markdown).unwrap() },
+            text: if kind == BlockKind::Code { copied(markdown, &keyword) } else { StyledText::from_markdown(markdown).unwrap() },
             kind,
             collapsed: kind == BlockKind::Quote,
+            title: if kind == BlockKind::Code { "JavaScript" } else { "" }.into(),
+            copy: if kind == BlockKind::Code { "oxi-copy:let a;" } else { "" }.into(),
             open: false,
         };
         assert_eq!(

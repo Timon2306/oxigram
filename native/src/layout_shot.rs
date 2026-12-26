@@ -102,7 +102,7 @@ fn layout_shot() {
                     oxigram_core::store::chats::Entity { kind: "mention".into(), offset: 43, length: 6, target: None },
                     oxigram_core::store::chats::Entity { kind: "hashtag".into(), offset: 51, length: 8, target: None },
                 ];
-                ModelRc::new(VecModel::from(crate::links::rich(text, &entities, false).unwrap().1))
+                ModelRc::new(VecModel::from(crate::links::rich(text, &entities, false, true).unwrap().1))
             } else {
                 Default::default()
             },

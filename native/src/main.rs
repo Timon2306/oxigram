@@ -13,6 +13,7 @@ mod audio;
 mod autostart;
 mod buttons;
 mod bot_menu;
+mod code;
 mod contacts;
 mod context_menu;
 mod drafts;
@@ -1710,7 +1711,7 @@ impl App {
         // An album is formatted when one of its messages has all of the caption.
         let mut captions = parts.iter().filter(|p| !p.text.is_empty());
         let (rich, mut blocks) = match (captions.next(), captions.next()) {
-            (Some(p), None) => links::rich(&text, &p.entities, masked).unwrap_or_default(),
+            (Some(p), None) => links::rich(&text, &p.entities, masked, m.outgoing || !self.settings.light_theme).unwrap_or_default(),
             _ => Default::default(),
         };
         for (index, block) in blocks.iter_mut().enumerate() {
@@ -1744,6 +1745,7 @@ impl App {
             wave: track.wave.into(),
             files: ModelRc::new(VecModel::from(file_items)),
             rich,
+            has_code: blocks.iter().any(|b| b.kind == BlockKind::Code),
             block_margin: links::margin(&blocks),
             blocks: ModelRc::new(VecModel::from(blocks)),
             reply: quote.is_some(),

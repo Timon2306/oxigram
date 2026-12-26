@@ -1319,7 +1319,7 @@ pub(crate) fn entities(list: &[tl::enums::MessageEntity]) -> Vec<cache::Entity> 
                 E::Underline(e) => span("underline", e.offset, e.length, None),
                 E::Strike(e) => span("strike", e.offset, e.length, None),
                 E::Code(e) => span("code", e.offset, e.length, None),
-                E::Pre(e) => span("pre", e.offset, e.length, None),
+                E::Pre(e) => span("pre", e.offset, e.length, Some(e.language.clone()).filter(|l| !l.is_empty())),
                 E::Spoiler(e) => span("spoiler", e.offset, e.length, None),
                 E::Blockquote(e) => span(if e.collapsed { "collapsedQuote" } else { "quote" }, e.offset, e.length, None),
                 E::Url(e) => span("url", e.offset, e.length, None),

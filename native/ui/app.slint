@@ -52,6 +52,9 @@ export struct TextBlock {
     // A quote shown in three lines until it is clicked, and whether it was
     collapsed: bool,
     open: bool,
+    // The header of code: its language, and the link that copies it
+    title: string,
+    copy: string,
 }
 
 // An inline button under a message, and a row of them.
@@ -289,6 +292,8 @@ export struct MessageItem {
     blocks: [TextBlock],
     // Beside the text of the widest kind of block
     block-margin: length,
+    // A block of code has a header to make room for
+    has-code: bool,
     // A reply: who wrote the answered message and a line of it
     reply: bool,
     reply-who: string,
@@ -1542,7 +1547,8 @@ component BlockView inherits Rectangle {
     property <bool> plain: root.block.kind == BlockKind.plain;
     property <bool> code: root.block.kind == BlockKind.code;
     border-radius: 4px;
-    background: root.plain ? transparent : root.code ? (root.outgoing || !Theme.light ? #00000026 : #0000000f) : root.outgoing ? #ffffff1f : #6ab3f31a;
+    // Darker in the light look's blue bubbles, for the colors of code to show.
+    background: root.plain ? transparent : root.code ? (!Theme.light ? #00000026 : root.outgoing ? #00000070 : #0000000f) : root.outgoing ? #ffffff1f : #6ab3f31a;
     clip: !root.plain;
     if root.block.kind == BlockKind.quote: Rectangle {
         x: 0;
@@ -1557,10 +1563,16 @@ component BlockView inherits Rectangle {
         text: root.block.collapsed ? root.block.text : @markdown("");
         visible: false;
     }
-    if root.folds: TouchArea {
+    if root.folds || root.block.copy != "": TouchArea {
+        height: root.folds ? parent.height : header.height;
+        y: 0;
         mouse-cursor: pointer;
         clicked => {
-            root.toggle();
+            if (root.folds) {
+                root.toggle();
+            } else {
+                root.link-clicked(root.block.copy);
+            }
         }
         pointer-event(event) => {
             if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
@@ -1572,6 +1584,30 @@ component BlockView inherits Rectangle {
             accept
         }
     }
+    header := Rectangle {
+        y: 0;
+        height: root.block.copy != "" ? 26px * Theme.scale : 0;
+        background: root.code && !root.outgoing && Theme.light ? #0000000a : #0000001f;
+        visible: root.block.copy != "";
+        Text {
+            x: 10px;
+            width: parent.width - 42px;
+            height: 100%;
+            text: root.block.title;
+            color: root.outgoing ? Theme.text-out : Theme.dim;
+            font-size: 12.5px * Theme.scale;
+            font-weight: 600;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        StrokeIcon {
+            x: parent.width - self.width - 8px;
+            size: 17px * Theme.scale;
+            stroke-width: 1.4px;
+            tint: root.outgoing ? Theme.text-out : Theme.dim;
+            commands: "M8 8h11v12H8zM5 16V4h11";
+        }
+    }
     if root.folds: StrokeIcon {
         x: parent.width - self.width - 5px;
         y: parent.height - self.height - 5px;
@@ -1581,6 +1617,8 @@ component BlockView inherits Rectangle {
     }
     VerticalLayout {
         padding: root.plain ? 0 : 4px;
+        padding-top: root.plain ? 0 : header.height + (root.code ? 6px : 4px);
+        padding-bottom: root.plain ? 0 : root.code ? 6px : 4px;
         padding-left: root.plain ? 0 : 10px;
         padding-right: root.plain ? 0 : root.block.collapsed ? 22px : 8px;
         text := RichText {
@@ -1687,7 +1725,7 @@ component MessageView inherits VerticalLayout {
             property <length> text-w: root.m.blocks.length == 0 ? measure.preferred-width : rich-measure.preferred-width + root.m.block-margin;
             // A short single line keeps the time on the same line, as Telegram does.
             property <bool> inline: !root.m.multiline && root.m.text != "" && self.text-w + self.meta-w <= self.max-text;
-            property <length> content: max(self.inline ? self.text-w + self.meta-w : min(self.text-w, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
+            property <length> content: max(self.inline ? self.text-w + self.meta-w : min(self.text-w, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.has-code ? 130px : 0px, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
             width: self.has-media ? self.mw + 2 * self.mpad : self.wide ? root.max-bubble : min(root.max-bubble, self.content + 2 * self.pad-x + 1px);
             background: self.bare ? transparent : root.m.outgoing ? Theme.bubble-out : Theme.bubble-in;
             border-top-left-radius: 18px;

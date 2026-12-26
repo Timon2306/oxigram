@@ -1,6 +1,8 @@
 //! Message actions: reply, edit, copy, pin, forward and delete, plus sending
 //! with the reply / edit state shown in the bar above the composer.
 
+use std::borrow::Cow;
+
 use oxigram_core::actions;
 use oxigram_core::chats;
 use oxigram_core::markup::{COLLAPSED_QUOTE, QUOTE, quote_mark};
@@ -369,7 +371,6 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
             "strike" => "~~",
             "spoiler" => "||",
             "code" => "`",
-            "pre" => "```",
             _ => return None,
         })
     }
@@ -385,7 +386,7 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
     let byte_at = |unit: i32| at_unit[usize::try_from(unit).unwrap_or(0).min(at_unit.len() - 1)];
 
     // Where a mark goes, and its order there: closing, of a quote, opening.
-    let mut inserts: Vec<(usize, &str, u8)> = Vec::new();
+    let mut inserts: Vec<(usize, Cow<str>, u8)> = Vec::new();
     for e in entities {
         let quote = match e.kind.as_str() {
             "quote" => QUOTE,
@@ -394,20 +395,25 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
         };
         if !quote.is_empty() {
             let (start, end) = (byte_at(e.offset), byte_at(e.offset.saturating_add(e.length)));
-            inserts.push((start, quote, 1));
-            inserts.extend(text[start..end].match_indices('\n').map(|(at, _)| (start + at + 1, quote, 1)));
+            inserts.push((start, quote.into(), 1));
+            inserts.extend(text[start..end].match_indices('\n').map(|(at, _)| (start + at + 1, quote.into(), 1)));
             continue;
         }
-        let Some(mark) = mark(&e.kind) else { continue };
-        inserts.push((byte_at(e.offset), mark, 2));
-        inserts.push((byte_at(e.offset.saturating_add(e.length)), mark, 0));
+        // The language of a block of code has the first line for itself.
+        let (open, close): (Cow<str>, &str) = match mark(&e.kind) {
+            Some(mark) => (mark.into(), mark),
+            None if e.kind == "pre" => (format!("```{}\n", e.target.as_deref().unwrap_or_default()).into(), "```"),
+            None => continue,
+        };
+        inserts.push((byte_at(e.offset), open, 2));
+        inserts.push((byte_at(e.offset.saturating_add(e.length)), close.into(), 0));
     }
     // Back to front, so earlier positions stay valid; at one position the
     // opening mark is applied first and so ends up after the closing one.
     inserts.sort_by(|a, b| b.0.cmp(&a.0).then(b.2.cmp(&a.2)));
     let mut out = text.to_owned();
     for (at, mark, _) in inserts {
-        out.insert_str(at, mark);
+        out.insert_str(at, &mark);
     }
     out
 }
@@ -452,6 +458,13 @@ mod tests {
 
     fn entity(kind: &str, offset: i32, length: i32) -> Entity {
         Entity { kind: kind.into(), offset, length, target: None }
+    }
+
+    #[test]
+    fn code_keeps_its_language() {
+        let pre = |language: Option<&str>| Entity { target: language.map(Into::into), ..entity("pre", 2, 2) };
+        assert_eq!(to_markup("a\nfn", &[pre(Some("rust"))]), "a\n```rust\nfn```");
+        assert_eq!(to_markup("a\nfn", &[pre(None)]), "a\n```\nfn```");
     }
 
     #[test]

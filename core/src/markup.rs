@@ -68,17 +68,16 @@ fn parse_part(text: &str, quotes: bool) -> (String, Vec<tl::enums::MessageEntity
                 let marker = if kind == Kind::Pre { "```" } else { "`" };
                 if let Some(end) = rest.find(marker) {
                     let body = &rest[..end];
-                    // A language tag on the first line of a block is dropped.
-                    let body = if kind == Kind::Pre && units == start {
-                        strip_language(body)
+                    let (language, body) = if kind == Kind::Pre && units == start {
+                        split_language(body)
                     } else {
-                        body
+                        ("", body)
                     };
                     out.push_str(body);
                     units += utf16_len(body);
                     open.pop();
                     if units > start {
-                        entities.push(entity(kind, start, units - start));
+                        entities.push(entity(kind, start, units - start, language));
                     }
                     rest = &rest[end + marker.len()..];
                     continue;
@@ -126,7 +125,7 @@ fn parse_part(text: &str, quotes: bool) -> (String, Vec<tl::enums::MessageEntity
                     }
                 }
                 if units > start {
-                    entities.push(entity(kind, start, units - start));
+                    entities.push(entity(kind, start, units - start, ""));
                 }
             } else {
                 open.push((kind, units));
@@ -154,11 +153,10 @@ fn parse_part(text: &str, quotes: bool) -> (String, Vec<tl::enums::MessageEntity
     (out, entities)
 }
 
-fn strip_language(body: &str) -> &str {
-    match body.split_once('\n') {
-        Some((first, rest)) if !first.is_empty() && !first.contains(' ') => rest,
-        _ => body,
-    }
+/// The language on the first line of a block of code, or "", and the code.
+fn split_language(body: &str) -> (&str, &str) {
+    let is_language = |line: &str| line.chars().all(|c| c.is_ascii_alphanumeric() || "+-#._".contains(c));
+    body.split_once('\n').filter(|(first, _)| is_language(first)).unwrap_or(("", body))
 }
 
 fn utf16_len(text: &str) -> i32 {
@@ -177,7 +175,7 @@ fn byte_index(text: &str, units: i32) -> usize {
     text.len()
 }
 
-fn entity(kind: Kind, offset: i32, length: i32) -> tl::enums::MessageEntity {
+fn entity(kind: Kind, offset: i32, length: i32, language: &str) -> tl::enums::MessageEntity {
     use tl::types as t;
     match kind {
         Kind::Bold => t::MessageEntityBold { offset, length }.into(),
@@ -188,7 +186,7 @@ fn entity(kind: Kind, offset: i32, length: i32) -> tl::enums::MessageEntity {
         Kind::Pre => t::MessageEntityPre {
             offset,
             length,
-            language: String::new(),
+            language: language.to_owned(),
         }
         .into(),
     }
@@ -281,6 +279,20 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_its_language() {
+        for (body, language, code) in [
+            ("c++\nint a;", "c++", "int a;"),
+            ("\nfn\na", "", "fn\na"),
+            ("}\na", "", "}\na"),
+            ("npm install", "", "npm install"),
+        ] {
+            let (text, entities) = parse(&format!("```{body}```"));
+            let [tl::enums::MessageEntity::Pre(pre)] = &entities[..] else { panic!("{entities:?}") };
+            assert_eq!((text.as_str(), pre.language.as_str()), (code, language));
+        }
+    }
+
+    #[test]
     fn quotes_take_whole_lines() {
         assert_eq!(
             spans("hi\n> 😀 **a**\n> \n> b\n>> c\nend"),
@@ -293,7 +305,7 @@ mod tests {
         for text in ["a > b", ">_<", ">>> 1", "> "] {
             assert_eq!(spans(text), (text.into(), vec![]));
         }
-        assert_eq!(spans("```\n> a```"), ("\n> a".into(), vec![("pre", 0, 4)]));
+        assert_eq!(spans("```\n> a```"), ("> a".into(), vec![("pre", 0, 3)]));
     }
 
     #[test]
