@@ -4676,6 +4676,7 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-video",
  "gtk",
+ "i-slint-common",
  "image",
  "libc",
  "notify-rust",

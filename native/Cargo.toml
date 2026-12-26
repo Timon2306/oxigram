@@ -22,6 +22,8 @@ slint = { version = "1.18", default-features = false, features = [
     "compat-1-2",
     "unstable-winit-030",
 ] }
+# The styles of formatted text (links.rs); the version Slint itself uses.
+i-slint-common = { version = "=1.18.1", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "6"

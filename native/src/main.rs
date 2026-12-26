@@ -1649,11 +1649,12 @@ impl App {
         };
         let revealed = parts.iter().any(|p| self.revealed_spoilers.contains(&p.id));
         let has_spoiler = parts.iter().any(|p| p.entities.iter().any(|e| e.kind == "spoiler"));
+        let masked = has_spoiler && !revealed;
         // The caption of an album may sit on any of its messages.
         let text = parts
             .iter()
             .map(|p| {
-                if has_spoiler && !revealed {
+                if masked {
                     oxigram_core::store::chats::mask_spoilers(&p.text, &p.entities)
                 } else {
                     std::borrow::Cow::Borrowed(p.text.as_str())
@@ -1693,11 +1694,11 @@ impl App {
             oxigram_core::tr!("{} — open in Telegram", label)
         };
         let reaction_rows = self.reaction_rows(&parts);
-        // Links only for a single message's text (an album caption keeps plain text).
-        let rich = if parts.len() == 1 && (!has_spoiler || revealed) {
-            links::markdown(&text, &m.entities).and_then(|md| slint::StyledText::from_markdown(&md).ok())
-        } else {
-            None
+        // An album is formatted when one of its messages has all of the caption.
+        let mut captions = parts.iter().filter(|p| !p.text.is_empty());
+        let (rich, blocks) = match (captions.next(), captions.next()) {
+            (Some(p), None) => links::rich(&text, &p.entities, masked).unwrap_or_default(),
+            _ => Default::default(),
         };
         let file_items: Vec<FileItem> = parts.iter().filter(|p| files::is_file(p)).map(|p| files::item(p)).collect();
         let track = audio::item(m);
@@ -1715,7 +1716,7 @@ impl App {
         let media_only = media.is_some() && text.is_empty() && label.is_empty() && file_items.is_empty() && !has_reactions;
         MessageItem {
             id: m.id,
-            multiline: text.contains('\n'),
+            multiline: text.contains('\n') || blocks.iter().any(|b| b.kind != BlockKind::Plain),
             text: text.into(),
             media: label.into(),
             media_link: media_link.into(),
@@ -1726,9 +1727,8 @@ impl App {
             track_total: track.total.into(),
             wave: track.wave.into(),
             files: ModelRc::new(VecModel::from(file_items)),
-            // Links: drawn through StyledText; plain Text otherwise.
-            rich: rich.clone().unwrap_or_default(),
-            linked: rich.is_some(),
+            rich,
+            blocks: ModelRc::new(VecModel::from(blocks)),
             reply: quote.is_some(),
             reply_who: quote.as_ref().map(|q| q.0.clone()).unwrap_or_default().into(),
             reply_text: quote.map(|q| q.1).unwrap_or_default().into(),

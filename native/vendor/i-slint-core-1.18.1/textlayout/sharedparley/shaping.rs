@@ -97,8 +97,13 @@ impl LayoutWithoutLineBreaksBuilder {
             let font_families: &[parley::style::FontFamilyName] = if let Some(family) =
                 &font_request.family
             {
+                // OXIGRAM patch: "monospace" is the system's fixed-width font.
+                let requested = match family.as_str() {
+                    "monospace" => parley::style::GenericFamily::Monospace.into(),
+                    name => parley::style::FontFamilyName::named(name),
+                };
                 let mut iter =
-                    core::iter::once(parley::style::FontFamilyName::named(family.as_str()))
+                    core::iter::once(requested)
                         .chain(core::iter::once(flags))
                         .chain(fallback_family_iter);
                 &core::array::from_fn::<

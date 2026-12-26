@@ -5,6 +5,7 @@
 import { ScrollView, ListView } from "std-widgets.slint";
 import "../fonts/OpenSans-Regular.ttf";
 import "../fonts/OpenSans-SemiBold.ttf";
+import "../fonts/OpenSans-Italic.ttf";
 // Colour country flags (Twemoji, CC-BY 4.0): Windows' emoji font has none.
 import "../fonts/OxigramFlags.ttf";
 
@@ -40,6 +41,14 @@ export struct CountryItem {
     name: string,
     // "+7"
     dial: string,
+}
+
+// A part of a formatted message.
+export enum BlockKind { plain, quote, code }
+
+export struct TextBlock {
+    text: styled-text,
+    kind: BlockKind,
 }
 
 // An inline button under a message, and a row of them.
@@ -271,9 +280,10 @@ export struct MessageItem {
     wave: string,
     // Files (documents) of the message or of its album
     files: [FileItem],
-    // The text with clickable links (see links.rs); `linked` picks it
+    // The formatted text (see links.rs): whole, and cut into blocks; none
+    // when it is plain
     rich: styled-text,
-    linked: bool,
+    blocks: [TextBlock],
     // A reply: who wrote the answered message and a line of it
     reply: bool,
     reply-who: string,
@@ -1506,6 +1516,45 @@ component TrackRow inherits Rectangle {
     }
 }
 
+// Message text with formatting and links (see links.rs).
+component RichText inherits StyledText {
+    in property <bool> outgoing;
+    default-color: root.outgoing ? Theme.text-out : Theme.text;
+    default-font-size: 15.5px * Theme.scale;
+    link-color: root.outgoing ? #cfe7ff : Theme.accent;
+}
+
+// A paragraph, a quote with a bar at its side, or a block of code.
+component BlockView inherits Rectangle {
+    in property <TextBlock> block;
+    in property <bool> outgoing;
+    callback link-clicked(string);
+    property <bool> plain: root.block.kind == BlockKind.plain;
+    property <bool> code: root.block.kind == BlockKind.code;
+    border-radius: 4px;
+    background: root.plain ? transparent : root.code ? (root.outgoing || !Theme.light ? #00000026 : #0000000f) : root.outgoing ? #ffffff1f : #6ab3f31a;
+    clip: !root.plain;
+    if root.block.kind == BlockKind.quote: Rectangle {
+        x: 0;
+        width: 3px;
+        background: root.outgoing ? #ffffff : Theme.accent;
+    }
+    VerticalLayout {
+        padding: root.plain ? 0 : 4px;
+        padding-left: root.plain ? 0 : 10px;
+        padding-right: root.plain ? 0 : 8px;
+        RichText {
+            text: root.block.text;
+            outgoing: root.outgoing;
+            default-font-family: root.code ? "monospace" : "";
+            default-font-size: (root.code ? 13.2px : 15.5px) * Theme.scale;
+            link-clicked(link) => {
+                root.link-clicked(link);
+            }
+        }
+    }
+}
+
 component MessageView inherits VerticalLayout {
     in property <MessageItem> m;
     in property <length> max-bubble;
@@ -1592,9 +1641,11 @@ component MessageView inherits VerticalLayout {
             // Room for text inside the widest bubble.
             property <length> max-text: (self.has-media ? self.mw + 2 * self.mpad : root.max-bubble) - 2 * self.pad-x;
             property <length> meta-w: meta-probe.preferred-width + 10px;
+            // Quotes and code have margins of 18px.
+            property <length> text-w: root.m.blocks.length == 0 ? measure.preferred-width : rich-measure.preferred-width + (root.m.blocks.length == 1 && root.m.blocks[0].kind == BlockKind.plain ? 0px : 18px);
             // A short single line keeps the time on the same line, as Telegram does.
-            property <bool> inline: !root.m.multiline && root.m.text != "" && measure.preferred-width + self.meta-w <= self.max-text;
-            property <length> content: max(self.inline ? measure.preferred-width + self.meta-w : min(measure.preferred-width, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
+            property <bool> inline: !root.m.multiline && root.m.text != "" && self.text-w + self.meta-w <= self.max-text;
+            property <length> content: max(self.inline ? self.text-w + self.meta-w : min(self.text-w, self.max-text), meta-probe.preferred-width, sender.preferred-width, kind.preferred-width, react-probe.preferred-width, root.m.track > 0 ? 230px : 0px, root.m.files.length > 0 ? 260px : 0px, root.m.buttons.length > 0 ? 240px : 0px, root.m.reply ? min(260px, max(reply-who-probe.preferred-width, reply-text-probe.preferred-width) + 14px) : 0px);
             width: self.has-media ? self.mw + 2 * self.mpad : self.wide ? root.max-bubble : min(root.max-bubble, self.content + 2 * self.pad-x + 1px);
             background: self.bare ? transparent : root.m.outgoing ? Theme.bubble-out : Theme.bubble-in;
             border-top-left-radius: 18px;
@@ -1604,6 +1655,11 @@ component MessageView inherits VerticalLayout {
             measure := Text {
                 text: root.m.text;
                 font-size: 15.5px * Theme.scale;
+                visible: false;
+            }
+
+            rich-measure := RichText {
+                text: root.m.rich;
                 visible: false;
             }
 
@@ -1831,16 +1887,14 @@ component MessageView inherits VerticalLayout {
                             self.focus();
                         }
                     }
-                    if !root.selecting && !root.m.linked: Text {
+                    if !root.selecting && root.m.blocks.length == 0: Text {
                         text: root.m.text;
                         color: root.m.outgoing ? Theme.text-out : Theme.text;
                         font-size: 15.5px * Theme.scale;
                     }
-                    if !root.selecting && root.m.linked: StyledText {
+                    if !root.selecting && root.m.blocks.length > 0: RichText {
                         text: root.m.rich;
-                        default-color: root.m.outgoing ? Theme.text-out : Theme.text;
-                        default-font-size: 15.5px * Theme.scale;
-                        link-color: root.m.outgoing ? #cfe7ff : Theme.accent;
+                        outgoing: root.m.outgoing;
                         link-clicked(link) => {
                             if (!root.select-mode) {
                                 root.open-link(link);
@@ -1869,17 +1923,15 @@ component MessageView inherits VerticalLayout {
                         self.focus();
                     }
                 }
-                if !bubble.inline && root.m.text != "" && !root.selecting && !root.m.linked: Text {
+                if !bubble.inline && root.m.text != "" && !root.selecting && root.m.blocks.length == 0: Text {
                     text: root.m.text;
                     wrap: word-wrap;
                     color: root.m.outgoing ? Theme.text-out : Theme.text;
                     font-size: 15.5px * Theme.scale;
                 }
-                if !bubble.inline && root.m.text != "" && !root.selecting && root.m.linked: StyledText {
-                    text: root.m.rich;
-                    default-color: root.m.outgoing ? Theme.text-out : Theme.text;
-                    default-font-size: 15.5px * Theme.scale;
-                    link-color: root.m.outgoing ? #cfe7ff : Theme.accent;
+                for block in bubble.inline || root.selecting ? [] : root.m.blocks: BlockView {
+                    block: block;
+                    outgoing: root.m.outgoing;
                     link-clicked(link) => {
                         if (!root.select-mode) {
                             root.open-link(link);

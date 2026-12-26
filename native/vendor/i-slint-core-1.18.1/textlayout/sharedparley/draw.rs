@@ -616,6 +616,8 @@ impl TextParagraph {
 
         // A decoration spans the whole run. Where a selection boundary cuts through it, the
         // renderer clip that cuts the glyphs cuts the rectangle too.
+        // OXIGRAM patch: lines are at least a pixel thick, as in Slint 1.19;
+        // thinner ones were rounded away on some lines of text.
         if glyph_run.style().underline.is_some() {
             item_renderer.fill_rectangle(
                 PhysicalRect::new(
@@ -624,7 +626,7 @@ impl TextParagraph {
                         para_y
                             + PhysicalLength::new(glyph_run.baseline() - metrics.underline_offset),
                     ),
-                    PhysicalSize::new(glyph_run.advance(), metrics.underline_size),
+                    PhysicalSize::new(glyph_run.advance(), metrics.underline_size.max(1.)),
                 ),
                 fill_brush.clone(),
                 PhysicalLength::zero(),
@@ -642,7 +644,7 @@ impl TextParagraph {
                                 glyph_run.baseline() - metrics.strikethrough_offset,
                             ),
                     ),
-                    PhysicalSize::new(glyph_run.advance(), metrics.strikethrough_size),
+                    PhysicalSize::new(glyph_run.advance(), metrics.strikethrough_size.max(1.)),
                 ),
                 fill_brush,
                 PhysicalLength::zero(),

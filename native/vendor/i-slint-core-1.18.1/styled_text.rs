@@ -49,6 +49,36 @@ impl StyledText {
         }
     }
 
+    /// OXIGRAM patch: the lines of `text[range]` with the given styles and links
+    /// (byte ranges of `text`). Message entities are ranges already and may
+    /// overlap, which markdown cannot always express.
+    pub fn from_spans(
+        text: &str,
+        range: core::ops::Range<usize>,
+        spans: &[i_slint_common::styled_text::FormattedSpan],
+        links: &[(core::ops::Range<usize>, alloc::string::String)],
+    ) -> Self {
+        use i_slint_common::styled_text::{FormattedSpan, StyledTextParagraph};
+        let mut next = range.start;
+        let paragraphs = text[range].split('\n').map(|line| {
+            let start = next;
+            next += line.len() + 1;
+            let clip = |r: &core::ops::Range<usize>| {
+                let r = r.start.max(start)..r.end.min(start + line.len());
+                (!r.is_empty()).then(|| r.start - start..r.end - start)
+            };
+            StyledTextParagraph {
+                text: line.into(),
+                formatting: spans
+                    .iter()
+                    .filter_map(|s| Some(FormattedSpan { range: clip(&s.range)?, style: s.style.clone() }))
+                    .collect(),
+                links: links.iter().filter_map(|(r, url)| Some((clip(r)?, url.clone()))).collect(),
+            }
+        });
+        Self { paragraphs: paragraphs.collect::<alloc::vec::Vec<_>>().as_slice().into() }
+    }
+
     /// Parses markdown into styled text.
     pub fn from_markdown(markdown: &str) -> Result<Self, StyledTextFromMarkdownError> {
         let (paragraphs, errors) = i_slint_common::styled_text::parse_interpolated::<
