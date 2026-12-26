@@ -43,8 +43,14 @@ pub struct TrackItem {
 }
 
 /// A voice message or audio file the player can open.
+/// Also accepts already-cached audio rows whose extension symphonia supports
+/// (e.g. `.m4a` recorded on mobile with a non-standard MIME type).
 pub fn is_track(m: &MessageRow) -> bool {
-    m.playable && matches!(m.kind.as_str(), "voice" | "audio")
+    match m.kind.as_str() {
+        "voice" => m.playable,
+        "audio" => m.playable || oxigram_core::media::audio_ext_from_name(&m.file_name).is_some(),
+        _ => false,
+    }
 }
 
 pub fn item(m: &MessageRow) -> TrackItem {
@@ -1202,8 +1208,14 @@ mod tests {
         assert_eq!(item(&m).title, "song.mp3");
         m.track = "Artist — Song".into();
         assert_eq!(item(&m).title, "Artist — Song");
+        // Cached `.m4a` rows with `playable = false` (recorded with unusual MIME) still play.
         m.playable = false;
+        m.file_name = "note.m4a".into();
+        assert_eq!(item(&m).kind, 2);
+        // Truly unsupported audio extensions stay non-playable (and fall back to a file card).
+        m.file_name = "voice.amr".into();
         assert_eq!(item(&m).kind, 0);
+        assert!(crate::files::is_file(&m));
     }
 
     #[test]

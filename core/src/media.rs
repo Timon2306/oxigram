@@ -354,9 +354,13 @@ fn document_info(media: &tl::types::MessageMediaDocument) -> MediaInfo {
         ("video" | "gif", "video/webm") => Some("webm"),
         // Video stickers loop like GIFs; animated (Lottie) ones stay a frame.
         ("sticker", "video/webm") => Some("webm"),
-        ("voice" | "audio", "audio/ogg") => Some("ogg"),
-        ("audio", "audio/mpeg") => Some("mp3"),
-        ("audio", "audio/mp4" | "audio/x-m4a") => Some("m4a"),
+        ("voice" | "audio", "audio/ogg" | "audio/opus") => Some("ogg"),
+        ("audio", "audio/mpeg" | "audio/mp3") => Some("mp3"),
+        ("audio", "audio/mp4" | "audio/x-m4a" | "audio/m4a" | "audio/mp4a-latm") => Some("m4a"),
+        ("audio", "audio/aac" | "audio/x-aac") => Some("aac"),
+        ("audio", "audio/flac" | "audio/x-flac") => Some("flac"),
+        ("audio", "audio/wav" | "audio/x-wav" | "audio/wave") => Some("wav"),
+        ("audio", _) => audio_ext_from_name(&file_name),
         // A picture sent as a file (a screenshot, say): the viewer opens the
         // original, not the small preview.
         ("document", "image/png") => Some("png"),
@@ -416,6 +420,20 @@ fn pick_thumb(sizes: &[tl::enums::PhotoSize]) -> Option<(String, i32, i32)> {
     fitting.or(smallest)
 }
 
+/// Recognises playable audio extensions when a mobile client sends an unusual MIME type.
+pub fn audio_ext_from_name(file_name: &str) -> Option<&'static str> {
+    let ext = file_name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "m4a" => Some("m4a"),
+        "mp3" => Some("mp3"),
+        "ogg" | "opus" => Some("ogg"),
+        "aac" => Some("aac"),
+        "flac" => Some("flac"),
+        "wav" => Some("wav"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +446,18 @@ mod tests {
             size: w * h / 10,
         }
         .into()
+    }
+
+    #[test]
+    fn recognises_audio_extensions() {
+        assert_eq!(audio_ext_from_name("voice_note.M4A"), Some("m4a"));
+        assert_eq!(audio_ext_from_name("song.mp3"), Some("mp3"));
+        assert_eq!(audio_ext_from_name("clip.opus"), Some("ogg"));
+        assert_eq!(audio_ext_from_name("track.aac"), Some("aac"));
+        assert_eq!(audio_ext_from_name("lossless.flac"), Some("flac"));
+        assert_eq!(audio_ext_from_name("sample.wav"), Some("wav"));
+        assert_eq!(audio_ext_from_name("weird.amr"), None);
+        assert_eq!(audio_ext_from_name("noext"), None);
     }
 
     #[test]

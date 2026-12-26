@@ -42,7 +42,7 @@ pub fn wire(ui: &crate::AppWindow) {
 
 /// Whether a message is shown as a file card.
 pub fn is_file(m: &MessageRow) -> bool {
-    m.kind == "document"
+    m.kind == "document" || (m.kind == "audio" && !crate::audio::is_track(m))
 }
 
 /// The card of a file message, as the row shows it now.
