@@ -35,6 +35,12 @@ export struct SaverOption {
 }
 
 // A country of the phone login's list.
+export struct AccountItem {
+    id: int,
+    name: string,
+    active: bool,
+}
+
 export struct CountryItem {
     flag: string,
     name: string,
@@ -2020,6 +2026,8 @@ component LoginCard inherits Rectangle {
     callback back-to-phone();
     callback change-keys();
     callback open-proxy();
+    in property <[AccountItem]> accounts;
+    callback switch-account(int);
     background: Theme.bg;
 
     VerticalLayout {
@@ -2423,6 +2431,33 @@ component LoginCard inherits Rectangle {
                         text: @tr("Re-enter keys");
                         clicked => {
                             root.change-keys();
+                        }
+                    }
+                    // Every account in equal rows; past five the list scrolls.
+                    if root.accounts.length > 1: ListView {
+                        height: min(root.accounts.length, 5) * 34px;
+                        for account in root.accounts: Rectangle {
+                            height: 34px;
+                            border-radius: 8px;
+                            background: !account.active && account-touch.has-hover ? Theme.hover : transparent;
+                            account-touch := TouchArea {
+                                enabled: !account.active && !root.busy;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.switch-account(account.id);
+                                }
+                            }
+                            Text {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                text: account.active ? account.name + "  ✓" : account.name;
+                                color: account.active ? Theme.dim : Theme.accent;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
                     }
                 }
@@ -2856,6 +2891,9 @@ component SettingsPanel inherits Rectangle {
     callback clear-cache();
     callback sign-out();
     callback open-proxy();
+    in property <[AccountItem]> accounts;
+    callback switch-account(int);
+    callback add-account();
     property <bool> muted: false;
     background: Theme.bg;
     // Swallows clicks and the wheel meant for the list below.
@@ -2981,6 +3019,27 @@ component SettingsPanel inherits Rectangle {
                     label: @tr("Username");
                     tint: #3d8fd9;
                     icon: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1";
+                }
+            }
+
+            if root.page == "main": SettingsCard {
+                for account in root.accounts: SettingsRow {
+                    label: account.name;
+                    value: account.active ? "✓" : "";
+                    tint: account.active ? #3d8fd9 : #6f8295;
+                    icon: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20a8 8 0 0 1 16 0";
+                    clicked => {
+                        root.switch-account(account.id);
+                    }
+                }
+
+                SettingsRow {
+                    label: @tr("Add account");
+                    tint: #4cb05e;
+                    icon: "M12 5v14M5 12h14";
+                    clicked => {
+                        root.add-account();
+                    }
                 }
             }
 
@@ -3715,6 +3774,9 @@ export component AppWindow inherits Window {
     callback open-saved();
     callback reload-dialogs();
     callback open-settings();
+    in property <[AccountItem]> accounts;
+    callback switch-account(int);
+    callback add-account();
 
     // Memory saver
     in property <[SaverOption]> saver-options;
@@ -4160,6 +4222,10 @@ export component AppWindow inherits Window {
 
     if root.stage != "ready": LoginCard {
         stage: root.stage;
+        accounts: root.accounts;
+        switch-account(id) => {
+            root.switch-account(id);
+        }
         code-hint: root.code-hint;
         resend-text: root.resend-text;
         resend-ready: root.resend-ready;
@@ -6330,6 +6396,13 @@ export component AppWindow inherits Window {
         }
         sign-out => {
             root.ask-sign-out();
+        }
+        accounts: root.accounts;
+        switch-account(id) => {
+            root.switch-account(id);
+        }
+        add-account => {
+            root.add-account();
         }
         open-proxy => {
             root.open-proxy();

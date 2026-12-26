@@ -177,6 +177,18 @@ impl Telegram {
         self.proxy.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
+    /// Prepares the config folder of one more account: the API keys and the
+    /// proxy of this one. The keys land unsealed: that account has no
+    /// passcode yet.
+    pub async fn seed_profile(&self, dir: &std::path::Path) -> Result<(), UiError> {
+        let keys = self.inner.lock().await.keys.clone();
+        if let Some(keys) = keys {
+            config::save_keys(dir, &keys)?;
+        }
+        proxy::save(dir, &self.proxy())?;
+        Ok(())
+    }
+
     /// Saves the proxy and reconnects through it on the next request.
     pub async fn set_proxy(&self, config: ProxyConfig) -> Result<(), UiError> {
         config.validate()?;

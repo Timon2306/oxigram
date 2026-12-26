@@ -67,6 +67,13 @@ pub fn claim(dir: &Path) -> Role {
     Role::First
 }
 
+/// Gives the lock up before a restart, so the new copy becomes the first.
+pub fn release() {
+    if let Ok(mut held) = HELD.lock() {
+        held.take();
+    }
+}
+
 /// Tells the running copy to show itself; true if it answered.
 fn ping(dir: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(dir.join(PORT_FILE)) else { return false };

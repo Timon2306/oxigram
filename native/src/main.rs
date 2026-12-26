@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod accounts;
 mod autostart;
 mod buttons;
 mod bot_menu;
@@ -291,13 +292,14 @@ fn main() {
     if matches!(single::claim(&config.join(APP_ID)), single::Role::Second) {
         return;
     }
-    settings::set_dir(config.join(APP_ID));
+    let profile = accounts::init(accounts::Dirs {
+        config: config.join(APP_ID),
+        data: data.join(APP_ID),
+        cache: cache.join(APP_ID),
+    });
+    settings::set_dir(profile.config.clone());
     drafts::load();
-    let _ = TELEGRAM.set(Telegram::new(
-        config.join(APP_ID),
-        data.join(APP_ID),
-        cache.join(APP_ID).join("media"),
-    ));
+    let _ = TELEGRAM.set(Telegram::new(profile.config, profile.data, profile.cache.join("media")));
     // Two workers are plenty for one connection and a few downloads.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -399,6 +401,7 @@ fn main() {
     settings::wire(&ui);
     update::wire(&ui);
     passcode::wire(&ui);
+    accounts::wire(&ui);
     phone::wire(&ui);
     signin::wire(&ui);
     messages::wire(&ui);
@@ -557,6 +560,7 @@ pub(crate) fn relabel() {
         settings::fill(&ui);
         proxy::show_summary(&ui);
         passcode::refresh(&ui);
+        accounts::show(&ui);
         phone::relabel(&ui);
     }
 }
@@ -699,6 +703,7 @@ fn show_state(result: Result<UiState, UiError>) {
         }
         UiState::Ready { me } => {
             menus::show_me(&me);
+            accounts::remember(&me.name);
             update::at_start();
             if ui.get_stage() != "ready" {
                 tg().ui.attach(Box::new(WindowSink));

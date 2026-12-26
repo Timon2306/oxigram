@@ -2331,3 +2331,9 @@ msgstr "Приховані чати вимкнено"
 
 msgid "Could not set passcode"
 msgstr "Не вдалося задати код-пароль"
+
+msgid "Account {}"
+msgstr "Обліковий запис {}"
+
+msgid "Add account"
+msgstr "Додати обліковий запис"

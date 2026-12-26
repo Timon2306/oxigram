@@ -2331,3 +2331,9 @@ msgstr "Скрытые чаты выключены"
 
 msgid "Could not set passcode"
 msgstr "Не удалось задать код-пароль"
+
+msgid "Account {}"
+msgstr "Аккаунт {}"
+
+msgid "Add account"
+msgstr "Добавить аккаунт"
