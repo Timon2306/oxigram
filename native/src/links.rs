@@ -195,6 +195,7 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool, dark: bool) -> Option
             let mut block = TextBlock { kind, collapsed, ..Default::default() };
             // A code block has a font and colors of its own instead of styles.
             if kind == BlockKind::Code && !masked {
+                let language = if language.is_empty() { code::detect(&text[start..end]) } else { language };
                 block.title = if language.is_empty() { tr!("Code") } else { code::title(language).to_owned() }.into();
                 block.copy = format!("oxi-copy:{}", &text[start..end]).into();
                 block.text = StyledText::from_spans(text, start..end, &code::colors(language, text, start..end, dark), &links);
@@ -221,7 +222,7 @@ pub fn rich(text: &str, entities: &[Entity], masked: bool, dark: bool) -> Option
 
 /// The room quotes and code take beside their text (see BlockView).
 pub fn margin(blocks: &[TextBlock]) -> f32 {
-    let margin = |b: &TextBlock| if b.collapsed { 32.0 } else if b.kind != BlockKind::Plain { 18.0 } else { 0.0 };
+    let margin = |b: &TextBlock| if b.kind == BlockKind::Quote { 34.0 } else if b.kind == BlockKind::Code { 18.0 } else { 0.0 };
     blocks.iter().map(margin).fold(0.0, f32::max)
 }
 

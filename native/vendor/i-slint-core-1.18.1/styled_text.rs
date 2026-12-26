@@ -39,8 +39,31 @@ impl core::fmt::Display for StyledTextFromMarkdownError {
 #[cfg(feature = "std")]
 impl std::error::Error for StyledTextFromMarkdownError {}
 
+// OXIGRAM patch: see `StyledText::style_typed` and `StyledText::next_edit`.
+#[cfg(feature = "std")]
+std::thread_local! {
+    pub(crate) static TYPED: core::cell::Cell<Option<TypedStyles>> = const { core::cell::Cell::new(None) };
+    pub(crate) static EDIT: core::cell::Cell<Option<Result<alloc::string::String, bool>>> = const { core::cell::Cell::new(None) };
+}
+#[cfg(feature = "std")]
+type TypedStyles = fn(&str) -> alloc::vec::Vec<i_slint_common::styled_text::FormattedSpan>;
+
 #[cfg(feature = "std")]
 impl StyledText {
+    /// OXIGRAM patch: `styles` formats the plain text of elements whose font
+    /// family is "markup", the message field among them. Text of the color 0
+    /// takes no room.
+    pub fn style_typed(styles: TypedStyles) {
+        TYPED.set(Some(styles));
+    }
+
+    /// OXIGRAM patch: what the next `paste()` of a text field does instead of
+    /// pasting: puts the text in place of the selection as one step of the
+    /// undo history, or undoes (`Err(false)`) or redoes (`Err(true)`) a step.
+    pub fn next_edit(edit: Result<alloc::string::String, bool>) {
+        EDIT.set(Some(edit));
+    }
+
     /// Creates styled text from plain text without applying markdown parsing.
     pub fn from_plain_text(text: &str) -> Self {
         Self {

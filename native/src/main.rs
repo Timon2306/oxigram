@@ -14,6 +14,7 @@ mod autostart;
 mod buttons;
 mod bot_menu;
 mod code;
+mod composer;
 mod contacts;
 mod context_menu;
 mod drafts;
@@ -409,6 +410,7 @@ fn main() {
     search::wire(&ui);
     sending::wire(&ui);
     context_menu::wire(&ui);
+    composer::wire(&ui);
     pictures::wire(&ui);
     files::wire(&ui);
     links::wire(&ui);

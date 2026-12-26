@@ -90,8 +90,22 @@ pub fn confirm(title: &str, text: &str, ok: &str, check: &str, then: impl FnOnce
     ui.set_confirm_ok(ok.into());
     ui.set_confirm_check(check.into());
     ui.set_confirm_checked(false);
+    ui.set_confirm_field(Default::default());
     ui.set_confirm_open(true);
     with_app(|app| app.pending = Some(Box::new(then)));
+}
+
+/// Asks for a line of text; `field` is the hint in the empty field.
+pub fn prompt(title: &str, field: &str, ok: &str, then: impl FnOnce(&str) + 'static) {
+    confirm(title, "", ok, "", move |_| {
+        if let Some(ui) = ui() {
+            then(&ui.get_confirm_value());
+        }
+    });
+    if let Some(ui) = ui() {
+        ui.set_confirm_value(Default::default());
+        ui.set_confirm_field(field.into());
+    }
 }
 
 /// Fills the burger menu and settings once the account is known.

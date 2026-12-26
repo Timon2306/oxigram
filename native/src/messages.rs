@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use oxigram_core::actions;
 use oxigram_core::chats;
-use oxigram_core::markup::{COLLAPSED_QUOTE, QUOTE, quote_mark};
+use oxigram_core::markup::{COLLAPSED_QUOTE, QUOTE};
 use oxigram_core::store::chats::{Entity, MessageRow};
 use oxigram_core::{tr, trn};
 use slint::{ModelRc, SharedString, VecModel};
@@ -400,13 +400,15 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
             continue;
         }
         // The language of a block of code has the first line for itself.
-        let (open, close): (Cow<str>, &str) = match mark(&e.kind) {
-            Some(mark) => (mark.into(), mark),
-            None if e.kind == "pre" => (format!("```{}\n", e.target.as_deref().unwrap_or_default()).into(), "```"),
+        let (open, close): (Cow<str>, Cow<str>) = match mark(&e.kind) {
+            Some(mark) => (mark.into(), mark.into()),
+            None if e.kind == "underline" => ("<u>".into(), "</u>".into()),
+            None if e.kind == "textUrl" => ("[".into(), format!("]({})", e.target.as_deref().unwrap_or_default()).into()),
+            None if e.kind == "pre" => (format!("```{}\n", e.target.as_deref().unwrap_or_default()).into(), "```".into()),
             None => continue,
         };
         inserts.push((byte_at(e.offset), open, 2));
-        inserts.push((byte_at(e.offset.saturating_add(e.length)), close.into(), 0));
+        inserts.push((byte_at(e.offset.saturating_add(e.length)), close, 0));
     }
     // Back to front, so earlier positions stay valid; at one position the
     // opening mark is applied first and so ends up after the closing one.
@@ -418,46 +420,19 @@ pub(crate) fn to_markup(text: &str, entities: &[Entity]) -> String {
     out
 }
 
-/// Puts `mark` before the lines from byte `from` to `to` (and the rest of the
-/// quote they are in) instead of their own mark; "" takes the quote off.
-/// Returns the text and where these lines end.
-pub(crate) fn set_quote(text: &str, from: usize, to: usize, mark: &str) -> (String, usize) {
-    let line_of = |at: usize| text.bytes().take(at).filter(|b| *b == b'\n').count();
-    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-    let (mut first, mut last) = (line_of(from), line_of(to));
-    let old = quote_mark(&lines[first]);
-    if !old.is_empty() {
-        while first > 0 && quote_mark(&lines[first - 1]) == old {
-            first -= 1;
-        }
-        while lines.get(last + 1).is_some_and(|line| quote_mark(line) == old) {
-            last += 1;
-        }
-    }
-    for line in &mut lines[first..=last] {
-        *line = format!("{mark}{}", &line[quote_mark(line).len()..]);
-    }
-    (lines.join("\n"), lines[..=last].join("\n").len())
-}
-
-/// An entry of the composer's menu: quotes the lines at the selection.
-pub(crate) fn composer_action(from: i32, to: i32, action: &str) {
-    let Some(ui) = ui() else { return };
-    let mark = match action {
-        "quote" => QUOTE,
-        "quote-collapsed" => COLLAPSED_QUOTE,
-        _ => "",
-    };
-    let (text, end) = set_quote(&ui.get_composer_text(), from.max(0) as usize, to.max(0) as usize, mark);
-    ui.invoke_insert_picker_text(text.into(), end as i32);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn entity(kind: &str, offset: i32, length: i32) -> Entity {
         Entity { kind: kind.into(), offset, length, target: None }
+    }
+
+    #[test]
+    fn an_edit_keeps_links_and_underline() {
+        let source = "<u>a</u> [b](https://x.org) > c";
+        let (text, entities, _) = oxigram_core::markup::preview(source);
+        assert_eq!((text.as_str(), to_markup(&text, &entities).as_str()), ("a b > c", source));
     }
 
     #[test]
@@ -488,14 +463,6 @@ mod tests {
     fn quotes_come_back_line_by_line() {
         let e = [entity("collapsedQuote", 2, 3), entity("bold", 2, 1), entity("quote", 6, 1)];
         assert_eq!(to_markup("a\nb\nc\nd", &e), "a\n>> **b**\n>> c\n> d");
-    }
-
-    #[test]
-    fn quoting_takes_whole_lines_and_quotes() {
-        assert_eq!(set_quote("a\nbc\nd", 3, 5, QUOTE), ("a\n> bc\n> d".into(), 10));
-        // The cursor in one line of a quote changes all of it.
-        assert_eq!(set_quote("a\n> b\n> c\nd", 4, 4, COLLAPSED_QUOTE), ("a\n>> b\n>> c\nd".into(), 11));
-        assert_eq!(set_quote(">> b\n>> c", 9, 9, ""), ("b\nc".into(), 3));
     }
 
     #[test]

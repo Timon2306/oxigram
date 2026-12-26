@@ -762,6 +762,15 @@ struct UndoItem {
     kind: UndoItemKind,
 }
 
+impl UndoItem {
+    /// OXIGRAM patch: whether this removed the selection that `next` was typed over.
+    fn is_replaced_by(&self, next: &UndoItem) -> bool {
+        matches!((&self.kind, &next.kind), (UndoItemKind::TextRemove, UndoItemKind::TextInsert))
+            && self.cursor != self.anchor
+            && (self.pos, self.cursor, self.anchor) == (next.pos, next.cursor, next.anchor)
+    }
+}
+
 /// The implementation of the `TextInput` element
 #[repr(C)]
 #[derive(FieldOffsets, Default, SlintElement)]
@@ -2113,6 +2122,18 @@ impl TextInput {
         self_rc: &ItemRc,
         clipboard: Clipboard,
     ) {
+        // OXIGRAM patch: see `StyledText::next_edit`.
+        #[cfg(feature = "std")]
+        if let Some(edit) = crate::styled_text::EDIT.take() {
+            return match edit {
+                Ok(text) if text.is_empty() => {
+                    self.delete_selection(window_adapter, self_rc, TextChangeNotify::TriggerCallbacks)
+                }
+                Ok(text) => self.insert(&text, window_adapter, self_rc),
+                Err(false) => self.undo(window_adapter, self_rc),
+                Err(true) => self.redo(window_adapter, self_rc),
+            };
+        }
         if let Some(text) = WindowInner::from_pub(window_adapter.window())
             .context()
             .platform()
@@ -2337,11 +2358,16 @@ impl TextInput {
                 );
             }
         }
+        // OXIGRAM patch: text typed over a selection is one step, not two.
+        let replaced = items.last().is_some_and(|item| item.is_replaced_by(&last));
         self.undo_items.set(items);
 
         let mut redo = self.redo_items.take();
         redo.push(last);
         self.redo_items.set(redo);
+        if replaced {
+            return self.undo(window_adapter, self_rc);
+        }
         Self::FIELD_OFFSETS.edited().apply_pin(self).call(&());
     }
 
@@ -2383,11 +2409,15 @@ impl TextInput {
             }
         }
 
+        let replaced = items.last().is_some_and(|item| last.is_replaced_by(item));
         self.redo_items.set(items);
 
         let mut undo_items = self.undo_items.take();
         undo_items.push(last);
         self.undo_items.set(undo_items);
+        if replaced {
+            return self.redo(window_adapter, self_rc);
+        }
         Self::FIELD_OFFSETS.edited().apply_pin(self).call(&());
     }
 

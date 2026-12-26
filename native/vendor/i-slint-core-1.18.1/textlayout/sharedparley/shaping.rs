@@ -38,15 +38,23 @@ pub(super) struct LayoutWithoutLineBreaksBuilder {
     /// When false, overlong words are not broken up. Only used to measure the
     /// min-content width (the longest word), never to lay text out for display.
     overflow_wrap_anywhere: bool,
+    /// OXIGRAM patch: see `StyledText::style_typed`.
+    typed: Option<fn(&str) -> Vec<i_slint_common::styled_text::FormattedSpan>>,
 }
 
 impl LayoutWithoutLineBreaksBuilder {
     pub(super) fn new(
-        font_request: Option<FontRequest>,
+        mut font_request: Option<FontRequest>,
         text_wrap: TextWrap,
         stroke: Option<TextStrokeStyle>,
         scale_factor: ScaleFactor,
     ) -> Self {
+        // OXIGRAM patch: "markup" is the app's font with the typed styles.
+        let markup = font_request.as_mut().filter(|r| r.family.as_deref() == Some("markup"));
+        let typed = markup.and_then(|request| {
+            request.family = Some("Open Sans".into());
+            crate::styled_text::TYPED.get()
+        });
         let pixel_size = font_request
             .as_ref()
             .and_then(|font_request| font_request.pixel_size)
@@ -59,6 +67,7 @@ impl LayoutWithoutLineBreaksBuilder {
             scale_factor,
             pixel_size,
             overflow_wrap_anywhere: true,
+            typed,
         }
     }
 
@@ -237,6 +246,9 @@ impl LayoutWithoutLineBreaksBuilder {
                         );
                     }
                     Style::Color(color) => {
+                        if color == 0 {
+                            builder.push(parley::StyleProperty::FontSize(0.01), span.range.clone());
+                        }
                         builder.push(
                             parley::StyleProperty::Brush(Brush {
                                 override_fill_color: Some(crate::Color::from_argb_encoded(color)),
@@ -311,12 +323,21 @@ pub(super) fn create_text_paragraphs(
 
     match text {
         PlainOrStyledText::Plain(ref text) => {
+            let typed = layout_builder.typed.map(|styles| styles(text)).unwrap_or_default();
             for range in paragraph_ranges(text) {
+                let styles = typed.iter().filter_map(|span| {
+                    let clipped = span.range.start.max(range.start)..span.range.end.min(range.end);
+                    (!clipped.is_empty()).then(|| i_slint_common::styled_text::FormattedSpan {
+                        range: clipped.start - range.start..clipped.end - range.start,
+                        style: span.style.clone(),
+                    })
+                });
+                let styles = styles.collect();
                 paragraphs.push(paragraph_from_text(
                     font_context,
                     &text[range.clone()],
                     range,
-                    Default::default(),
+                    styles,
                     Default::default(),
                 ));
             }

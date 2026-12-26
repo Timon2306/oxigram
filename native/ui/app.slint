@@ -14,6 +14,19 @@ export struct MenuEntry {
     label: string,
     icon: string,
     danger: bool,
+    // The shortcut, shown at the right
+    keys: string,
+    disabled: bool,
+    // Opens the second menu (menu-more)
+    more: bool,
+}
+
+// A quote in the message field: its text with marks, and the lines above it
+export struct ComposerQuote {
+    at: int,
+    before: string,
+    text: string,
+    collapsed: bool,
 }
 
 // One file in the send window.
@@ -1534,6 +1547,134 @@ component RichText inherits StyledText {
     link-color: root.outgoing ? #cfe7ff : Theme.accent;
 }
 
+component QuoteIcon inherits Icon {
+    size: 13px;
+    commands: "M3 5h8v8c0 3.500-2 6-6 6.500v-2.800c2-.4 3-1.700 3-3.700H3zM13 5h8v8c0 3.500-2 6-6 6.500v-2.800c2-.4 3-1.700 3-3.700h-5z";
+}
+
+// A quote in the message field, drawn under its lines (over them when `top`:
+// only the arrow that folds it). The hidden texts are laid out as the field's
+// own, to know where the lines are.
+component QuoteBlock inherits Rectangle {
+    in property <ComposerQuote> quote;
+    in property <length> text-width;
+    in property <length> scroll;
+    in property <bool> top;
+    callback fold();
+    x: 6px;
+    y: 10px + root.scroll + (root.quote.at > 0 ? above.preferred-height : 0px);
+    height: lines.preferred-height;
+    border-radius: 4px;
+    background: root.top ? transparent : #6ab3f31a;
+    clip: true;
+    above := Text {
+        visible: false;
+        width: root.text-width;
+        text: root.quote.before;
+        font-family: "markup";
+        wrap: word-wrap;
+    }
+    lines := Text {
+        visible: false;
+        width: root.text-width;
+        text: root.quote.text;
+        font-family: "markup";
+        wrap: word-wrap;
+    }
+    if !root.top: Rectangle {
+        x: 0;
+        width: 3px;
+        background: Theme.accent;
+    }
+    if !root.top: QuoteIcon {
+        x: parent.width - self.width - 5px;
+        y: 4px;
+        tint: Theme.accent;
+    }
+    // Three lines or fewer have nothing to fold.
+    if root.top && (root.quote.collapsed || root.height > 70px): Rectangle {
+        x: parent.width - self.width;
+        y: parent.height - self.height;
+        width: 24px;
+        height: 22px;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.fold();
+            }
+        }
+        StrokeIcon {
+            size: 14px;
+            tint: Theme.accent;
+            commands: root.quote.collapsed ? "M5 9l7 7 7-7" : "M5 15l7-7 7 7";
+        }
+    }
+}
+
+// A line of a context menu.
+component MenuRow inherits Rectangle {
+    in property <MenuEntry> entry;
+    // Its second menu is open
+    in property <bool> active;
+    out property <bool> hovered: touch.has-hover;
+    callback pick();
+    height: root.entry.id == "-" ? 9px : max(34px, 34px * Theme.scale);
+    border-radius: 6px;
+    background: root.entry.id != "-" && !root.entry.disabled && (touch.has-hover || root.active) ? Theme.hover : transparent;
+    if root.entry.id == "-": Rectangle {
+        y: 4px;
+        height: 1px;
+        background: Theme.hover;
+    }
+    touch := TouchArea {
+        clicked => {
+            if (root.entry.id != "-" && !root.entry.disabled) {
+                root.pick();
+            }
+        }
+    }
+    if root.entry.id != "-": HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        opacity: root.entry.disabled ? 0.4 : 1;
+        Path {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.entry.icon;
+            fill: transparent;
+            stroke: root.entry.danger ? Theme.danger : Theme.dim;
+            stroke-width: 1.8px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.entry.label;
+            color: root.entry.danger ? Theme.danger : Theme.text;
+            font-size: 15px * Theme.scale;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.entry.keys != "": Text {
+            text: root.entry.keys;
+            color: Theme.dim;
+            font-size: 13px * Theme.scale;
+            vertical-alignment: center;
+        }
+        if root.entry.more: VerticalLayout {
+            alignment: center;
+            StrokeIcon {
+                size: 14px;
+                commands: "M9 5l7 7-7 7";
+            }
+        }
+    }
+}
+
 // A paragraph, a quote with a bar at its side, or a block of code.
 component BlockView inherits Rectangle {
     in property <TextBlock> block;
@@ -1608,6 +1749,11 @@ component BlockView inherits Rectangle {
             commands: "M8 8h11v12H8zM5 16V4h11";
         }
     }
+    if root.block.kind == BlockKind.quote: QuoteIcon {
+        x: parent.width - self.width - 5px;
+        y: 5px;
+        tint: root.outgoing ? #ffffff : Theme.accent;
+    }
     if root.folds: StrokeIcon {
         x: parent.width - self.width - 5px;
         y: parent.height - self.height - 5px;
@@ -1620,7 +1766,7 @@ component BlockView inherits Rectangle {
         padding-top: root.plain ? 0 : header.height + (root.code ? 6px : 4px);
         padding-bottom: root.plain ? 0 : root.code ? 6px : 4px;
         padding-left: root.plain ? 0 : 10px;
-        padding-right: root.plain ? 0 : root.block.collapsed ? 22px : 8px;
+        padding-right: root.plain ? 0 : root.block.kind == BlockKind.quote ? 24px : 8px;
         text := RichText {
             text: root.block.text;
             max-lines: root.block.collapsed && !root.block.open ? 3 : 0;
@@ -3761,6 +3907,12 @@ export component AppWindow inherits Window {
     callback composer-changed(string);
     // A right click in the message field: selection (anchor, cursor), position
     callback composer-menu(int, int, length, length);
+    // A key in the field with Ctrl and Shift, and the selection; true if done
+    callback composer-key(string, bool, bool, int, int) -> bool;
+    // Where the cursor goes instead of a place that is not shown
+    callback composer-cursor(int) -> int;
+    in property <[ComposerQuote]> composer-quotes;
+    callback fold-quote(int);
 
     // Poll viewer & voting modal
     in-out property <bool> poll-open;
@@ -3821,6 +3973,8 @@ export component AppWindow inherits Window {
     in property <[MenuEntry]> menu-items;
     in-out property <bool> menu-open;
     in property <length> menu-x;
+    // The second menu of the entry with `more`
+    in property <[MenuEntry]> menu-more;
     in property <length> menu-y;
     callback menu-pick(string);
     // Quick reactions on top of a message's menu, the own one marked
@@ -3897,6 +4051,9 @@ export component AppWindow inherits Window {
     in property <string> confirm-ok;
     // A checkbox ("Удалить также у собеседника"), hidden when empty
     in property <string> confirm-check;
+    // The hint of a text field; "" for none
+    in property <string> confirm-field;
+    in-out property <string> confirm-value;
     in-out property <bool> confirm-checked;
     callback confirm-done(bool);
 
@@ -3968,6 +4125,23 @@ export component AppWindow inherits Window {
     // Rust clears the composer after a send; on failure the text comes back.
     public function set-composer(text: string) {
         composer.text = text;
+    }
+    // One step of the field's menu (see composer.rs) on the given selection.
+    public function edit-composer(action: string, anchor: int, cursor: int) {
+        if (action == "select-all") {
+            composer.select-all();
+        } else if (action == "copy") {
+            composer.copy();
+        } else if (action == "cut") {
+            composer.cut();
+        } else if (!(action == "paste" && root.paste-files())) {
+            composer.set-selection-offsets(anchor, cursor);
+            // "edit" is a paste too, of what Rust has put in its place.
+            if (action != "select") {
+                composer.paste();
+            }
+        }
+        composer.focus();
     }
     public function insert-picker-text(text: string, bytes: int) {
         composer.text = text;
@@ -5829,12 +6003,18 @@ export component AppWindow inherits Window {
                             TouchArea {
                                 mouse-cursor: text;
                                 pointer-event(event) => {
-                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down && composer.text != "") {
+                                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
                                         root.composer-menu(composer.anchor-position-byte-offset, composer.cursor-position-byte-offset, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                     } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
                                         composer.focus();
                                     }
                                 }
+                            }
+                            for quote in root.composer-quotes: QuoteBlock {
+                                quote: quote;
+                                text-width: composer.width;
+                                scroll: composer-scroll.content-y;
+                                width: parent.width - 36px;
                             }
                             if composer.text == "": Text {
                                 x: 14px;
@@ -5854,6 +6034,9 @@ export component AppWindow inherits Window {
                                         root.send-text(composer.text);
                                         return accept;
                                     }
+                                    if (!event.modifiers.alt && root.composer-key(event.text, event.modifiers.control || event.modifiers.meta, event.modifiers.shift, composer.anchor-position-byte-offset, composer.cursor-position-byte-offset)) {
+                                        return accept;
+                                    }
                                     reject
                                 }
                                 composer-scroll := Flickable {
@@ -5861,8 +6044,11 @@ export component AppWindow inherits Window {
                                     height: parent.height;
                                     content-height: max(self.height, composer.preferred-height);
                                     composer := TextInput {
-                                        width: composer-scroll.width;
+                                        x: 0;
+                                        // Quotes have an icon at the right.
+                                        width: composer-scroll.width - (root.composer-quotes.length > 0 ? 24px : 0px);
                                         height: max(composer-scroll.height, self.preferred-height);
+                                        font-family: "markup";
                                         single-line: false;
                                         wrap: word-wrap;
                                         color: Theme.text;
@@ -5874,6 +6060,12 @@ export component AppWindow inherits Window {
                                             root.composer-changed(self.text);
                                         }
                                         cursor-position-changed(cursor-pos) => {
+                                            let cursor = root.composer-cursor(self.cursor-position-byte-offset);
+                                            if (cursor != self.cursor-position-byte-offset) {
+                                                // This comes here again for the new place.
+                                                self.set-selection-offsets(self.anchor-position-byte-offset == self.cursor-position-byte-offset ? cursor : self.anchor-position-byte-offset, cursor);
+                                                return;
+                                            }
                                             if (cursor-pos.y + 22px + composer-scroll.content-y > composer-scroll.height) {
                                                 composer-scroll.content-y = max(composer-scroll.height - composer-scroll.content-height, composer-scroll.height - (cursor-pos.y + 22px));
                                             } else if (cursor-pos.y + composer-scroll.content-y < 0px) {
@@ -5881,6 +6073,16 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            for quote in root.composer-quotes: QuoteBlock {
+                                quote: quote;
+                                top: true;
+                                text-width: composer.width;
+                                scroll: composer-scroll.content-y;
+                                width: parent.width - 36px;
+                                fold => {
+                                    root.fold-quote(quote.at);
                                 }
                             }
                             // Drag the top edge to resize the composer height.
@@ -7074,10 +7276,20 @@ export component AppWindow inherits Window {
         close => {
             root.confirm-done(false);
         }
-        Text {
+        if root.confirm-text != "": Text {
             text: root.confirm-text;
             color: Theme.dim;
             wrap: word-wrap;
+        }
+        if root.confirm-field != "": Field {
+            placeholder: root.confirm-field;
+            text <=> root.confirm-value;
+            init => {
+                self.grab-focus();
+            }
+            accepted => {
+                root.confirm-done(true);
+            }
         }
 
         if root.confirm-check != "": Rectangle {
@@ -7129,7 +7341,14 @@ export component AppWindow inherits Window {
                 }
             }
 
-            DangerButton {
+            if root.confirm-field != "": Button {
+                text: root.confirm-ok;
+                width: 110px;
+                clicked => {
+                    root.confirm-done(true);
+                }
+            }
+            if root.confirm-field == "": DangerButton {
                 text: root.confirm-ok;
                 clicked => {
                     root.confirm-done(true);
@@ -7727,8 +7946,11 @@ export component AppWindow inherits Window {
             accept
         }
     }
-    if root.menu-open: Rectangle {
-        width: max(220px, 220px * Theme.scale);
+    if root.menu-open: menu := Rectangle {
+        property <bool> more-open;
+        property <length> more-y;
+        // Wider with shortcuts.
+        width: (root.menu-more.length > 0 ? 310px : 220px) * max(1, Theme.scale);
         height: menu-column.preferred-height + 10px;
         x: max(4px, min(root.menu-x, root.width - self.width - 4px));
         y: max(4px, min(root.menu-y, root.height - self.height - 4px));
@@ -7763,49 +7985,43 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            for entry in root.menu-items: Rectangle {
-                height: entry.id == "-" ? 9px : max(34px, 34px * Theme.scale);
-                if entry.id == "-": Rectangle {
-                    y: 4px;
-                    height: 1px;
-                    background: Theme.hover;
-                }
-                if entry.id != "-": Rectangle {
-                    border-radius: 6px;
-                    background: item-touch.has-hover ? Theme.hover : transparent;
-                    item-touch := TouchArea {
-                        clicked => {
-                            root.menu-open = false;
-                            root.menu-pick(entry.id);
-                        }
+            for entry[index] in root.menu-items: MenuRow {
+                entry: entry;
+                active: entry.more && menu.more-open;
+                changed hovered => {
+                    if (self.hovered) {
+                        menu.more-open = entry.more && !entry.disabled;
+                        menu.more-y = self.absolute-position.y;
                     }
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 10px;
-                        alignment: start;
-                        Path {
-                            width: 18px;
-                            height: 18px;
-                            y: (parent.height - self.height) / 2;
-                            viewbox-width: 24;
-                            viewbox-height: 24;
-                            commands: entry.icon;
-                            fill: transparent;
-                            stroke: entry.danger ? Theme.danger : Theme.dim;
-                            stroke-width: 1.8px;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
-                        }
-
-                        Text {
-                            text: entry.label;
-                            color: entry.danger ? Theme.danger : Theme.text;
-                            font-size: 15px * Theme.scale;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
+                }
+                pick => {
+                    // A second menu opens on hover, and on a click by touch.
+                    if (entry.more) {
+                        menu.more-open = true;
+                    } else {
+                        root.menu-open = false;
+                        root.menu-pick(entry.id);
+                    }
+                }
+            }
+        }
+        if menu.more-open: Rectangle {
+            property <bool> left: menu.x + menu.width + self.width > root.width;
+            x: (self.left ? max(4px - menu.x, 4px - self.width) : menu.width - 4px);
+            y: max(4px, min(menu.more-y - 5px, root.height - self.height - 4px)) - menu.y;
+            width: menu.width;
+            height: more-column.preferred-height;
+            background: Theme.menu;
+            border-radius: 10px;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000073;
+            more-column := VerticalLayout {
+                padding: 5px;
+                for entry in root.menu-more: MenuRow {
+                    entry: entry;
+                    pick => {
+                        root.menu-open = false;
+                        root.menu-pick(entry.id);
                     }
                 }
             }

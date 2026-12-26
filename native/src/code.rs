@@ -99,6 +99,123 @@ pub fn title(tag: &str) -> &str {
     find(tag).map_or(tag.trim(), |l| l.title)
 }
 
+/// What gives a language away; "^" is the start of a line, "+" is enough alone.
+static HINTS: [(&str, &[&str]); 19] = [
+    ("js", &["+console.log(", "+document.", "+require(", "+===", "+^const ", "^let ", "^var ", "^import ", "^export ", " from '", " from \"", "=> ", "function ", "await "]),
+    ("ts", &["+: string", "+: number", "+: boolean", "+: void", "+: Promise<", "+^interface ", "+ as const", "+^export type ", "+^import type ", "+^export interface "]),
+    ("rust", &["+let mut ", "+println!(", "+^use std::", "+^#[derive(", "+: &str", "+: usize", "+: u8", "+: u32", "+: i32", "+: u64", "+&self", "+^impl ", "^fn ", "^pub ", "-> ", "::", ".unwrap()"]),
+    ("go", &["+ := ", "+fmt.Print", "+err != nil", "+^import (", "^package ", "^func "]),
+    ("python", &["+^print(", "+^elif ", "+in range(", "+__name__", "+^except ", "^def ", "^class ", "):\n", "^import ", "^from ", " import ", "self.", "None", "^if ", ":\n"]),
+    ("php", &["+<?php", "+$this->", "^$", "echo ", "function ", " => "]),
+    ("java", &["+public static void main", "+System.out.", "+^import java", "+@Override", "^public class ", "^private ", "^public ", " new ", "String "]),
+    ("cs", &["+Console.Write", "+^using System", "+{ get; ", "^namespace ", "^public class ", "^public "]),
+    ("kotlin", &["+^fun ", "+^data class ", "^val ", "^println(", "?: "]),
+    ("swift", &["+^import SwiftUI", "+^import Foundation", "+^guard let ", "+: some View", "^func ", ") -> ", "^if let ", "^let "]),
+    ("dart", &["+^import 'package:", "+Widget build(", "+^void main()", "^final "]),
+    ("cpp", &["+std::", "+cout <<", "+#include <iostream>", "+#include <vector>", "+#include <string>", "+^using namespace ", "+^template <", "+^template<", "+int main("]),
+    ("c", &["+^#include <", "+int main(", "^#define ", "^printf("]),
+    ("ruby", &["+^puts ", "+ do |", "+^attr_accessor ", "+^require '", "^def ", "^end"]),
+    ("lua", &["+^local function ", "^local ", " then\n", "^end", " .. ", "~= ", "^print("]),
+    ("powershell", &["+Write-Host", "+Write-Output", "+$env:", "+Get-ChildItem", "+Get-Content", "+Get-Process", "+ -eq "]),
+    ("sh", &["+^npm ", "+^npx ", "+^pnpm ", "+^yarn ", "+^git ", "+^sudo ", "+^cd ", "+^apt ", "+^docker ", "+^curl ", "+^pip ", "+^cargo ", "+^mkdir ", "+^ssh ", "+^chmod ", "+^systemctl ", "+^brew ", "+^echo ", "+^export PATH", "+^ls -", "; then\n", "^fi", "^done", "^$ "]),
+    ("dockerfile", &["^FROM ", "^RUN ", "^COPY ", "^WORKDIR ", "^CMD ", "^ENTRYPOINT ", "^ENV "]),
+    ("diff", &["+^diff --git ", "+^@@ -"]),
+];
+
+/// Guesses the language of code sent without one; "" when unsure, since wrong
+/// colors are worse than none.
+pub fn detect(code: &str) -> &'static str {
+    let code = code.trim();
+    let lines = || code.lines().map(str::trim).filter(|line| !line.is_empty());
+    let (first, last) = (code.chars().next().unwrap_or(' '), code.chars().next_back().unwrap_or(' '));
+    let lower = code.to_ascii_lowercase();
+
+    // Data and markup go by their shape.
+    if matches!((first, last), ('{', '}') | ('[', ']')) && code.contains('"') && !code.contains(';') && !code.contains("=>") {
+        let keys = lines().filter(|line| line.starts_with('"') || line.starts_with("{\"") || line.starts_with("{ \"")).count();
+        if keys > 0 && (code.contains("\":") || first == '[') {
+            return "json";
+        }
+    }
+    if let Some(shebang) = code.strip_prefix("#!").and_then(|rest| rest.lines().next()) {
+        return [("python", "python"), ("node", "js"), ("ruby", "ruby")]
+            .into_iter()
+            .find_map(|(name, tag)| shebang.contains(name).then_some(tag))
+            .unwrap_or("sh");
+    }
+    if lower.starts_with("<?xml") {
+        return "xml";
+    }
+    if first == '<' && !lower.starts_with("<?php") && (lower.starts_with("<!doctype") || last == '>' && (code.contains("</") || code.contains("/>"))) {
+        return "html";
+    }
+    let has = |words: &[&str]| words.iter().all(|w| lower.contains(w));
+    let sql = [&["select ", " from "][..], &["insert into "], &["create table "], &["delete from "], &["alter table "], &["update ", " set "]];
+    if sql.iter().any(|words| lower.starts_with(words[0]) && has(words)) {
+        return "sql";
+    }
+
+    let count = |hint: &str| {
+        let (weight, hint) = hint.strip_prefix('+').map_or((1, hint), |hint| (2, hint));
+        let found = match hint.strip_prefix('^') {
+            Some(start) => code.lines().any(|line| {
+                line.trim_start().strip_prefix(start).is_some_and(|rest| {
+                    // Whole words: not "endpoint" for "end".
+                    !start.ends_with(char::is_alphanumeric) || !rest.starts_with(char::is_alphanumeric)
+                })
+            }),
+            None => code.contains(hint),
+        };
+        if found { weight } else { 0 }
+    };
+    let mut best = ("", 1);
+    let mut js = 0;
+    for (tag, hints) in &HINTS {
+        let mut score: i32 = hints.iter().map(|hint| count(hint)).sum();
+        match *tag {
+            "js" => js = score,
+            // TypeScript is JavaScript with types.
+            "ts" if score > 0 => score += js,
+            _ => {}
+        }
+        if score > best.1 {
+            best = (tag, score);
+        }
+    }
+
+    // Declarations and settings look alike in many languages.
+    let pair = |line: &str, by: &str| {
+        line.split_once(by).is_some_and(|(key, _)| {
+            key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-' || c == '_')
+                && key.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        })
+    };
+    if best.1 < 3 && code.contains('{') && code.contains(';') && !code.contains(" = ") && !code.contains("interface ") {
+        let parts = code.split(['{', '}', ';', '\n']).map(str::trim);
+        let known = ["color", "margin", "padding", "display", "width", "height", "background", "border", "font", "position", "flex", "gap", "opacity", "transition", "--"];
+        if parts.filter(|part| pair(part, ":")).any(|part| known.iter().any(|k| part.starts_with(k))) {
+            return "css";
+        }
+    }
+    if !best.0.is_empty() {
+        return best.0;
+    }
+    let settings = || lines().filter(|line| !line.starts_with(['#', ';']));
+    let table = |line: &str| line.starts_with('[') && line.ends_with(']');
+    if settings().next().is_some_and(table) && settings().any(|l| pair(l.replace(" =", "=").as_str(), "=")) {
+        return "toml";
+    }
+    let count = settings().count();
+    if count > 0 && settings().all(|l| pair(l, "=") && l.starts_with(|c: char| c.is_ascii_uppercase())) {
+        return "env";
+    }
+    let item = |line: &str| line.starts_with("- ") || pair(line, ": ") || line.ends_with(':') && pair(line, ":");
+    if count > 1 && settings().all(item) && settings().any(|l| pair(l.trim_start_matches("- "), ":")) {
+        return "yaml";
+    }
+    ""
+}
+
 /// Colors for the code at `range` of `text`. `dark` is for light text, that is
 /// for the dark look and for blue bubbles.
 pub fn colors(tag: &str, text: &str, range: Range<usize>, dark: bool) -> Vec<FormattedSpan> {
@@ -294,6 +411,50 @@ mod tests {
         assert_eq!(scanned("css", ".a { color: #fff; margin: 10px }"), "f:color n:#fff f:margin n:10px");
         assert_eq!(scanned("html", "<!-- a --><a href=\"b\">it's 5</a>"), "c:<!-- a --> k:<a f:href s:\"b\" k:</a");
         assert_eq!(scanned("diff", "@@ 1\n-a\n+b\n c"), "f:@@ 1 n:-a s:+b");
+    }
+
+    #[test]
+    fn guesses_the_language() {
+        for (tag, code) in [
+            ("rust", "fn main() {\n    println!(\"hi\");\n}"),
+            ("rust", "pub fn a(x: &str) -> usize { x.len() }"),
+            ("js", "const a = 1;\nconsole.log(a);"),
+            ("js", "export default function App() { return null }\nimport x from './x'"),
+            ("ts", "interface User { id: number }\nconst a: User = b;"),
+            ("python", "def f(x):\n    return x"),
+            ("python", "import os\nprint(os.name)"),
+            ("python", "for i in range(3):\n    print(i)"),
+            ("go", "func main() {\n\tx := 1\n}"),
+            ("java", "public class A {\n  public static void main(String[] a) {}\n}"),
+            ("cs", "using System;\nConsole.WriteLine(1);"),
+            ("kotlin", "fun main() {\n  val a = 1\n}"),
+            ("swift", "func f(a: Int) -> Int {\n  let b = a\n  return b\n}"),
+            ("cpp", "#include <iostream>\nint main() { std::cout << 1; }"),
+            ("c", "#include <stdio.h>\nint main(void) { return 0; }"),
+            ("php", "<?php\necho 1;"),
+            ("sh", "npm install && npm run build"),
+            ("sh", "#!/bin/bash\nls"),
+            ("sql", "SELECT * FROM users WHERE id = 1"),
+            ("json", "{\"a\": 1, \"b\": [true]}"),
+            ("html", "<div class=\"a\">b</div>"),
+            ("css", ".card { color: #fff; padding: 8px; }"),
+            ("yaml", "services:\n  web:\n    image: nginx"),
+            ("toml", "[package]\nname = \"a\""),
+            ("env", "PORT=3000\nHOST=a"),
+            ("dockerfile", "FROM node:22\nRUN npm ci"),
+            ("diff", "@@ -1 +1 @@\n-a\n+b"),
+            ("lua", "local a = 1\nif a ~= 2 then\n  print(a)\nend"),
+            ("ruby", "def a\n  puts 1\nend"),
+            ("", "привет, как дела?"),
+            ("", "error: file not found"),
+            ("", "I import stuff from Germany"),
+            ("", "[12:30] Вася: привет"),
+            ("", "x = 5"),
+            ("", ""),
+        ] {
+            assert_eq!(detect(code), tag, "{code}");
+        }
+        assert!(HINTS.iter().all(|(tag, _)| find(tag).is_some()));
     }
 
     /// Broken code must not panic or lose its place.
