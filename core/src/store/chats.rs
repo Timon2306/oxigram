@@ -111,6 +111,17 @@ pub struct MessageRow {
     /// cached either (see `waveform`); fresh history brings them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Vec<InlineButton>>,
+    /// Display name of the original author when forwarded (not cached on disk
+    /// in SQLite; see `waveform`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub forwarded_from: String,
+    /// Dialog ID of the original author/channel when forwarded without `from_name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_from_id: Option<i64>,
+    /// Telegram forbids copying, saving, or forwarding this message (not cached
+    /// on disk in SQLite; see `waveform`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub noforwards: bool,
 }
 
 /// An inline button.
@@ -594,6 +605,9 @@ pub fn load_messages(
                 sender_photo: None,
                 track: String::new(),
                 buttons: Vec::new(),
+                forwarded_from: String::new(),
+                forwarded_from_id: None,
+                noforwards: false,
             })
         },
     )?
@@ -656,6 +670,9 @@ mod tests {
             waveform: Vec::new(),
             track: String::new(),
             buttons: Vec::new(),
+            forwarded_from: String::new(),
+            forwarded_from_id: None,
+            noforwards: false,
         }
     }
 

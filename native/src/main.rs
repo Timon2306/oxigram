@@ -43,6 +43,7 @@ mod sending;
 mod settings;
 mod signin;
 mod single;
+mod syntax;
 mod tray;
 mod typing;
 mod update;
@@ -171,6 +172,14 @@ struct App {
     revealed_spoilers: HashSet<i32>,
     /// Message IDs whose long/collapsed quotes were expanded.
     expanded_quotes: HashSet<i32>,
+    /// Text messages that failed to send in the open chat (negative local IDs).
+    failed_sends: HashMap<i32, messages::FailedSend>,
+    next_failed_id: i32,
+    /// Link detected in the composer and whether the user turned its preview off.
+    link_preview_url: String,
+    link_preview_disabled: bool,
+    /// Topics fetched for the currently open forum supergroup.
+    forum_topics: Vec<chats::TopicRow>,
     /// Visited chats for Mouse 4 / Mouse 5 back/forward navigation.
     nav_history: ChatHistory,
     export_peer: Option<i64>,
@@ -301,9 +310,10 @@ fn main() {
         cache.join(APP_ID).join("media"),
     ));
     // Two workers are plenty for one connection and a few downloads.
+    // Keep the default stack size: grammers' update processing can overflow a
+    // smaller stack in debug builds.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .thread_stack_size(512 * 1024)
         .enable_all()
         .build()
         .expect("tokio runtime");
@@ -361,6 +371,11 @@ fn main() {
             bot_menu: bot_menu::BotMenu::default(),
             revealed_spoilers: HashSet::new(),
             expanded_quotes: HashSet::new(),
+            failed_sends: HashMap::new(),
+            next_failed_id: -1,
+            link_preview_url: String::new(),
+            link_preview_disabled: false,
+            forum_topics: Vec::new(),
             nav_history: ChatHistory::default(),
             export_peer: None,
             dialogs_epoch: 0,
@@ -413,6 +428,28 @@ fn main() {
     links::wire(&ui);
     buttons::wire(&ui);
     ui.on_open_discussion(open_discussion);
+    ui.on_open_topics(|| {
+        let Some(Some((peer, generation))) = with_app(|app| app.chat.map(|p| (p, app.generation))) else {
+            return;
+        };
+        load_topics(peer, generation, true);
+    });
+    ui.on_pick_topic(|topic_id| {
+        let found = with_app(|app| {
+            let peer = app.chat?;
+            let topic = app.forum_topics.iter().find(|t| t.id == topic_id)?;
+            Some((peer, topic.id, topic.title.clone()))
+        })
+        .flatten();
+        if let Some((peer, id, title)) = found {
+            open_topic(peer, id, title);
+        }
+    });
+    ui.on_topics_close(|| {
+        if let Some(ui) = crate::ui() {
+            ui.set_topics_open(false);
+        }
+    });
     let weak = ui.as_weak();
     ui.on_latin_shortcut(move |text| {
         let Some(latin) = latin_shortcut(&text) else { return false };
@@ -424,6 +461,24 @@ fn main() {
             let text = SharedString::from(latin);
             ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
             ui.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+        });
+        true
+    });
+    let weak = ui.as_weak();
+    ui.on_type_to_composer(move |text| {
+        let mut chars = text.chars();
+        let Some(ch) = chars.next() else { return false };
+        if chars.next().is_some() || ch.is_control() || ('\u{e000}'..='\u{f8ff}').contains(&ch) {
+            return false;
+        }
+        let Some(ui) = weak.upgrade() else { return false };
+        ui.invoke_focus_composer();
+        let weak = weak.clone();
+        let key = text.clone();
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.clone() });
+            ui.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text: key });
         });
         true
     });
@@ -1035,6 +1090,112 @@ fn open_chat(peer: i64) {
 /// Opens a chat; with `target`, around that message instead of at the end.
 /// "12 comments" under a channel post: opens the post's comment thread
 /// via `messages.getReplies` instead of dumping into the whole discussion group.
+fn open_topic(peer: i64, topic_id: i32, title: String) {
+    pictures::close_viewer();
+    let Some(generation) = with_app(|app| {
+        app.chat = Some(peer);
+        app.thread = Some(topic_id);
+        app.generation += 1;
+        app.messages.clear();
+        app.message_model.clear();
+        app.thumbs.clear();
+        app.replies.clear();
+        app.revealed_spoilers.clear();
+        app.expanded_quotes.clear();
+        app.failed_sends.clear();
+        app.selected.clear();
+        app.history_done = false;
+        app.history_loading = true;
+        app.compose = messages::Compose::None;
+        let group_title = app
+            .dialog(peer)
+            .map(format::dialog_title)
+            .unwrap_or_default();
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_topics_open(false);
+            ui.set_select_mode(false);
+            app.search.reset(&ui);
+            ui.set_bar_mode(SharedString::new());
+            ui.set_selecting_id(-1);
+            ui.set_chat_title(format!("{title}").into());
+            ui.set_chat_subtitle(group_title.into());
+            ui.set_chat_error(SharedString::new());
+            ui.set_chat_forum(true);
+            ui.set_chat_open(true);
+            ui.set_history_loading(true);
+            ui.invoke_set_composer(SharedString::new());
+            ui.invoke_scroll_to_bottom();
+            ui.invoke_focus_composer();
+        }
+        messages::clear_link_preview(app.ui.upgrade().as_ref());
+        app.generation
+    }) else {
+        return;
+    };
+    run(
+        async move { chats::replies(tg(), peer, topic_id, None, HISTORY_PAGE).await },
+        move |page| {
+            with_app(|app| {
+                if app.generation != generation {
+                    return;
+                }
+                app.history_loading = false;
+                match page {
+                    Ok(mut rows) => {
+                        app.history_done = rows.len() < HISTORY_PAGE;
+                        rows.reverse();
+                        app.set_messages(rows);
+                    }
+                    Err(err) => app.chat_error(&err),
+                }
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_history_loading(false);
+                }
+            });
+        },
+    );
+}
+
+fn load_topics(peer: i64, generation: u64, open_modal: bool) {
+    if open_modal && let Some(ui) = ui() {
+        ui.set_topics_open(true);
+        ui.set_topics_loading(true);
+    }
+    run(async move { chats::topics(tg(), peer).await }, move |result| {
+        with_app(|app| {
+            if app.generation != generation || app.chat != Some(peer) {
+                return;
+            }
+            let Some(ui) = app.ui.upgrade() else { return };
+            ui.set_topics_loading(false);
+            match result {
+                Ok(rows) => {
+                    let items: Vec<TopicItem> = rows
+                        .iter()
+                        .map(|t| TopicItem {
+                            id: t.id,
+                            title: t.title.as_str().into(),
+                            unread: t.unread,
+                            pinned: t.pinned,
+                            closed: t.closed,
+                        })
+                        .collect();
+                    app.forum_topics = rows;
+                    ui.set_topics_items(ModelRc::new(VecModel::from(items)));
+                    if open_modal {
+                        ui.set_topics_open(true);
+                    }
+                }
+                Err(err) => {
+                    if open_modal {
+                        menus::toast(&format::error(&err));
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn open_discussion(message_id: i32) {
     let Some(Some(peer)) = with_app(|app| app.chat) else { return };
     run(
@@ -1059,6 +1220,7 @@ fn open_thread(channel_peer: i64, post_id: i32, discussion_peer: i64, thread_id:
         app.replies.clear();
         app.revealed_spoilers.clear();
         app.expanded_quotes.clear();
+        app.failed_sends.clear();
         app.selected.clear();
         app.history_done = false;
         app.history_loading = true;
@@ -1180,10 +1342,16 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
         app.replies.clear();
         app.revealed_spoilers.clear();
         app.expanded_quotes.clear();
+        app.failed_sends.clear();
+        app.forum_topics.clear();
         app.selected.clear();
         if let Some(ui) = app.ui.upgrade() {
             ui.set_select_mode(false);
+            ui.set_chat_forum(false);
+            ui.set_topics_open(false);
+            ui.set_topics_items(ModelRc::default());
         }
+        messages::clear_link_preview(app.ui.upgrade().as_ref());
         app.history_done = false;
         app.history_loading = true;
         app.compose = messages::Compose::None;
@@ -1242,14 +1410,25 @@ fn open_chat_internal(peer: i64, target: Option<i32>, record_history: bool) {
     bot_menu::load(peer, is_bot, generation);
     if matches!(kind.as_deref(), Some("group" | "channel")) {
         run(async move { chats::peer_info(tg(), peer).await }, move |info| {
+            let Ok(info) = info else { return };
+            let commands = info.bot_commands;
+            let is_forum = info.forum;
+            let (members, online) = (info.members, info.online);
             with_app(|app| {
                 if app.generation != generation {
                     return;
                 }
-                if let (Ok(info), Some(ui)) = (info, app.ui.upgrade()) {
-                    app.show_subtitle(&ui, Some((info.members, info.online)));
+                if let Some(ui) = app.ui.upgrade() {
+                    app.show_subtitle(&ui, Some((members, online)));
+                    ui.set_chat_forum(is_forum);
                 }
             });
+            if kind.as_deref() == Some("group") && !commands.is_empty() {
+                bot_menu::set_commands(peer, generation, commands);
+            }
+            if is_forum && target.is_none() {
+                load_topics(peer, generation, true);
+            }
         });
     }
 
@@ -1649,7 +1828,9 @@ impl App {
         let service = m.kind == "service";
         let saved = self.chat_kind() == "saved";
         let group = self.chat_kind() == "group";
-        let ticks = if m.outgoing && !saved && !service && self.chat_kind() != "channel" {
+        let ticks = if m.id < 0 {
+            -1
+        } else if m.outgoing && !saved && !service && self.chat_kind() != "channel" {
             if m.id <= self.read_outbox() { 2 } else { 1 }
         } else {
             0
@@ -1703,7 +1884,7 @@ impl App {
         // Links only for a single message's text (an album caption keeps plain text).
         let expanded = self.expanded_quotes.contains(&m.id);
         let blocks = if parts.len() == 1 && (!has_spoiler || revealed) {
-            links::split_blocks(&text, &m.entities, m.id, expanded)
+            links::split_blocks(&text, &m.entities, m.id, expanded, m.outgoing, self.settings.light_theme)
         } else {
             slint::ModelRc::default()
         };
@@ -1726,6 +1907,20 @@ impl App {
             None
         };
         // Reactions go under the picture, with the time below them.
+        let forwarded = parts
+            .iter()
+            .find_map(|p| {
+                if !p.forwarded_from.is_empty() {
+                    Some(oxigram_core::tr!("Forwarded from {}", p.forwarded_from))
+                } else if let Some(fid) = p.forwarded_from_id {
+                    self.dialog(fid)
+                        .map(|d| oxigram_core::tr!("Forwarded from {}", format::dialog_title(d)))
+                        .or_else(|| Some(oxigram_core::tr!("Forwarded message")))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
         let media_only = media.is_some() && text.is_empty() && label.is_empty() && file_items.is_empty() && !has_reactions;
         MessageItem {
             id: m.id,
@@ -1735,6 +1930,7 @@ impl App {
             media_link: media_link.into(),
             buttons: buttons::rows(m),
             comments_text: comments_text(parts.iter().map(|p| p.comments).max().unwrap_or(0)).into(),
+            forwarded: forwarded.into(),
             track: track.kind,
             track_title: track.title.into(),
             track_total: track.total.into(),
@@ -2045,13 +2241,14 @@ impl App {
 }
 
 /// The Latin letter of a Ctrl shortcut typed in the Russian layout or sent as
-/// a control character (Ctrl+V as U+0016), for copy, cut, paste, select all
-/// and undo. None for the Latin letter itself and for other keys.
+/// an unambiguous control character, for copy, cut, paste, select all and undo.
+/// None for Latin letters and modifier keys that Slint reports as control codes.
 fn latin_shortcut(text: &str) -> Option<&'static str> {
     Some(match text {
         "с" | "С" | "\u{3}" => "c",
         "ч" | "Ч" | "\u{18}" => "x",
-        "м" | "М" | "\u{16}" => "v",
+        // Slint encodes right Ctrl (right Command on macOS) as U+0016.
+        "м" | "М" => "v",
         "ф" | "Ф" | "\u{1}" => "a",
         "я" | "\u{1a}" => "z",
         "Я" => "Z",
@@ -2066,7 +2263,8 @@ mod latin_shortcut_tests {
     #[test]
     fn maps_russian_layout_and_control_characters() {
         assert_eq!(latin_shortcut("м"), Some("v"));
-        assert_eq!(latin_shortcut("\u{16}"), Some("v"));
+        assert_eq!(latin_shortcut("\u{11}"), None); // Slint's left Ctrl/Command
+        assert_eq!(latin_shortcut("\u{16}"), None); // Slint's right Ctrl/Command
         assert_eq!(latin_shortcut("с"), Some("c"));
         assert_eq!(latin_shortcut("Я"), Some("Z"));
         assert_eq!(latin_shortcut("v"), None);

@@ -2,14 +2,20 @@
 //! avatar, title, subtitle, username, about, phone and the mute switch.
 //! Content follows `src/views/InfoPanel.svelte` of the WebView build.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use oxigram_core::actions::{self, GroupMember};
 use oxigram_core::chats::{self, PeerInfo};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use oxigram_core::{tr, trn};
 
-use crate::{AppWindow, ProfileLine, SharedItem, SharedTab, format, run, tg, ui, with_app};
+use crate::{AppWindow, GroupMemberItem, ProfileLine, SharedItem, SharedTab, format, run, tg, ui, with_app};
+
+thread_local! {
+    static MEMBERS: RefCell<Vec<GroupMember>> = const { RefCell::new(Vec::new()) };
+}
 
 /// The column's avatar is drawn at this size, in logical pixels.
 const PHOTO_PX: f32 = 120.0;
@@ -38,6 +44,112 @@ pub fn wire(window: &AppWindow) {
             return;
         };
         crate::search::goto_message(peer, id, generation);
+    });
+    window.on_open_members(|| {
+        let Some(Some((peer, generation))) = with_app(|app| app.chat.map(|p| (p, app.generation))) else {
+            return;
+        };
+        open_members(peer, generation);
+    });
+    window.on_members_close(|| {
+        if let Some(ui) = ui() {
+            ui.set_members_open(false);
+        }
+    });
+    window.on_members_add(|username| {
+        let username = username.trim().to_owned();
+        if username.is_empty() {
+            return;
+        }
+        let Some(Some((peer, generation))) = with_app(|app| app.chat.map(|p| (p, app.generation))) else {
+            return;
+        };
+        if let Some(ui) = ui() {
+            ui.set_members_error(SharedString::new());
+        }
+        run(
+            async move { actions::invite_member(tg(), peer, &username).await },
+            move |result| match result {
+                Ok(()) => {
+                    crate::menus::toast(tr!("Member added"));
+                    open_members(peer, generation);
+                }
+                Err(err) => {
+                    if let Some(ui) = ui() {
+                        ui.set_members_error(format::error(&err).into());
+                    }
+                }
+            },
+        );
+    });
+    window.on_members_remove(|index| {
+        let Some(member) = MEMBERS.with(|m| m.borrow().get(index.max(0) as usize).cloned()) else {
+            return;
+        };
+        if member.is_creator {
+            return;
+        }
+        let Some(Some((peer, generation))) = with_app(|app| app.chat.map(|p| (p, app.generation))) else {
+            return;
+        };
+        run(
+            async move { actions::remove_member(tg(), peer, member.id).await },
+            move |result| match result {
+                Ok(()) => {
+                    crate::menus::toast(tr!("Member removed"));
+                    open_members(peer, generation);
+                }
+                Err(err) => {
+                    if let Some(ui) = ui() {
+                        ui.set_members_error(format::error(&err).into());
+                    }
+                }
+            },
+        );
+    });
+}
+
+fn open_members(peer: i64, generation: u64) {
+    if let Some(ui) = ui() {
+        ui.set_members_open(true);
+        ui.set_members_loading(true);
+        ui.set_members_error(SharedString::new());
+    }
+    run(async move { actions::group_members(tg(), peer).await }, move |result| {
+        with_app(|app| {
+            if app.generation != generation || app.chat != Some(peer) {
+                return;
+            }
+            let Some(ui) = app.ui.upgrade() else { return };
+            ui.set_members_loading(false);
+            match result {
+                Ok(rows) => {
+                    let items: Vec<GroupMemberItem> = rows
+                        .iter()
+                        .map(|m| GroupMemberItem {
+                            name: m.name.as_str().into(),
+                            username: m
+                                .username
+                                .as_deref()
+                                .map(|u| format!("@{u}"))
+                                .unwrap_or_default()
+                                .into(),
+                            role: if m.is_creator {
+                                tr!("owner").into()
+                            } else if m.is_admin {
+                                tr!("admin").into()
+                            } else {
+                                SharedString::new()
+                            },
+                            can_remove: !m.is_creator && m.id != app.me_id,
+                        })
+                        .collect();
+                    MEMBERS.with(|m| *m.borrow_mut() = rows);
+                    ui.set_members_items(ModelRc::new(VecModel::from(items)));
+                }
+                Err(err) => ui.set_members_error(format::error(&err).into()),
+            }
+        });
     });
 }
 
@@ -102,6 +214,7 @@ fn load() {
                     ui.set_info_subtitle(subtitle(&info, bot, seen).into());
                     ui.set_info_lines(ModelRc::new(VecModel::from(lines(&info))));
                     ui.set_info_can_mute(info.kind != "saved");
+                    ui.set_info_is_group(info.kind == "group");
                     let tabs = media_tabs(&info.media);
                     let first_kind = tabs.first().map(|t| t.kind.to_string());
                     ui.set_info_media_tabs(ModelRc::new(VecModel::from(tabs)));

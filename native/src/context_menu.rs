@@ -117,6 +117,15 @@ pub fn wire(ui: &AppWindow) {
     });
 
     ui.on_message_menu(|id, x, y| {
+        if id < 0 {
+            let items = vec![
+                entry("retry", &tr!("Retry"), "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"),
+                separator(),
+                danger("discard", &tr!("Delete"), DELETE),
+            ];
+            show(items, MenuTarget::Message(id), x, y);
+            return;
+        }
         let found = with_app(|app| {
             let m = app.messages.iter().find(|m| m.id == id).cloned()?;
             let can_post = app.chat.and_then(|peer| app.dialog(peer)).is_none_or(|d| d.can_post);
@@ -129,12 +138,14 @@ pub fn wire(ui: &AppWindow) {
         if can_post {
             items.push(entry("reply", &tr!("Reply"), REPLY));
         }
-        if m.kind == "photo" && m.playable {
-            items.push(entry("copy-image", &tr!("Copy Image"), COPY));
-        }
-        if !m.text.is_empty() {
-            items.push(entry("copy", &tr!("Copy Text"), COPY));
-            items.push(entry("select", &tr!("Select Text"), SELECT));
+        if !m.noforwards {
+            if m.kind == "photo" && m.playable {
+                items.push(entry("copy-image", &tr!("Copy Image"), COPY));
+            }
+            if !m.text.is_empty() {
+                items.push(entry("copy", &tr!("Copy Text"), COPY));
+                items.push(entry("select", &tr!("Select Text"), SELECT));
+            }
         }
         if can_post && m.outgoing && m.kind == "text" {
             items.push(entry("edit", &tr!("Edit"), EDIT));
@@ -145,7 +156,9 @@ pub fn wire(ui: &AppWindow) {
         if m.peer_id <= -1_000_000_000_000 {
             items.push(entry("copy-msg-link", &tr!("Copy Message Link"), LINK));
         }
-        items.extend(crate::files::menu_entries(&m));
+        if !m.noforwards {
+            items.extend(crate::files::menu_entries(&m));
+        }
         // One entry per link (up to three), with the address when several.
         let message_links = crate::links::links(&m);
         for (index, link) in message_links.iter().take(3).enumerate() {
@@ -158,7 +171,9 @@ pub fn wire(ui: &AppWindow) {
             };
             items.push(entry(&format!("link-{index}"), &label, COPY));
         }
-        items.push(entry("forward", &tr!("Forward"), FORWARD));
+        if !m.noforwards {
+            items.push(entry("forward", &tr!("Forward"), FORWARD));
+        }
         items.push(entry("choose", &tr!("Select"), CHOOSE));
         if can_post {
             items.push(separator());

@@ -6,7 +6,7 @@
 //! from markdown — no extra vendored Slint patches needed. Everything that is
 //! not a link or code span is escaped so literal characters never turn into
 //! markup. Targets prefixed with `oxi-hidden:`, `oxi-mention:`, `oxi-user:`,
-//! `oxi-poll:`, and `oxi-tag:` are handled here; everything else opens in the
+//! `oxi-poll:`, `oxi-tag:`, and `oxi-command:` are handled here; everything else opens in the
 //! browser.
 
 use oxigram_core::actions;
@@ -28,7 +28,7 @@ pub fn wire(ui: &crate::AppWindow) {
 
 /// The kinds of entities drawn as links.
 fn is_link(kind: &str) -> bool {
-    matches!(kind, "url" | "textUrl" | "mention" | "mentionName" | "hashtag" | "email")
+    matches!(kind, "url" | "textUrl" | "mention" | "mentionName" | "hashtag" | "email" | "command")
 }
 
 /// The UTF-16 range of an entity as a byte range of `text`.
@@ -70,6 +70,7 @@ fn target(entity: &Entity, shown: &str) -> Option<String> {
         "mention" => format!("oxi-mention:{}", shown.trim_start_matches('@')),
         "mentionName" => format!("oxi-user:{}", entity.target.as_deref()?),
         "hashtag" => format!("oxi-tag:{shown}"),
+        "command" => format!("oxi-command:{shown}"),
         "email" => format!("mailto:{shown}"),
         _ => return None,
     })
@@ -346,6 +347,8 @@ pub fn split_blocks(
     entities: &[Entity],
     msg_id: i32,
     expanded: bool,
+    outgoing: bool,
+    light: bool,
 ) -> slint::ModelRc<crate::MsgBlock> {
     let mut pres: Vec<(usize, usize, &Entity)> = entities
         .iter()
@@ -409,10 +412,12 @@ pub fn split_blocks(
         }
         let lang = entity.target.as_deref().map(str::trim).unwrap_or("");
         let code = text[s..end].trim_end_matches('\n');
+        let code_lines = crate::syntax::highlight_block(lang, code, outgoing, light);
         out.push(crate::MsgBlock {
             is_code: true,
             lang: lang.into(),
             code: code.into(),
+            code_lines,
             offset: entity.offset,
             length: entity.length,
             ..Default::default()
@@ -547,16 +552,24 @@ fn open(target: &str) {
         let mut parts = rest.split(':');
         if let (Some(id), Some(offset), Some(length)) = (parts.next(), parts.next(), parts.next())
             && let (Ok(id), Ok(offset), Ok(length)) = (id.parse::<i32>(), offset.parse::<i32>(), length.parse::<i32>())
-            && let Some(Some(code)) = with_app(|app| {
+            && let Some(Some(result)) = with_app(|app| {
                 let row = app.messages.iter().find(|m| m.id == id)?;
+                if row.noforwards {
+                    return Some(Err(()));
+                }
                 let (s, e) = byte_range(&row.text, offset, length)?;
-                Some(row.text[s..e].to_owned())
+                Some(Ok(row.text[s..e].to_owned()))
             })
         {
-            if let Some(ui) = ui() {
-                ui.invoke_copy_text(code.into());
+            match result {
+                Ok(code) => {
+                    if let Some(ui) = ui() {
+                        ui.invoke_copy_text(code.into());
+                    }
+                    crate::menus::toast(tr!("Code copied"));
+                }
+                Err(()) => crate::menus::toast(tr!("Copying is forbidden in this chat")),
             }
-            crate::menus::toast(tr!("Code copied"));
         }
     } else if let Some(rest) = target.strip_prefix("oxi-poll:") {
         if let Some((peer, msg_id)) = rest.split_once(':')
@@ -568,6 +581,13 @@ fn open(target: &str) {
         // As in Telegram Desktop: the hashtag is searched in this chat.
         if let Some(ui) = ui() {
             ui.invoke_search_in_chat(tag.into());
+        }
+    } else if let Some(command) = target.strip_prefix("oxi-command:") {
+        // Clicking a /command inside a message sends it right away when posting is allowed.
+        if command.starts_with('/')
+            && ui().is_some_and(|u| u.get_chat_open() && u.get_chat_can_post())
+        {
+            crate::messages::send_text(command.into());
         }
     } else {
         open_url(target);
@@ -745,6 +765,13 @@ mod tests {
             let md = markdown(&full, &[entity("url", offset, 6, None)]).unwrap();
             assert!(slint::StyledText::from_markdown(&md).is_ok(), "{text:?} -> {md:?}");
         }
+    }
+
+    #[test]
+    fn bot_command_link() {
+        let md = markdown("Try /start now", &[entity("command", 4, 6, None)]).unwrap();
+        assert_eq!(md, "Try [\\/start](<oxi-command:/start>) now");
+        assert!(slint::StyledText::from_markdown(&md).is_ok());
     }
 
     #[test]

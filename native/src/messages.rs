@@ -55,15 +55,101 @@ pub fn wire(window: &AppWindow) {
         with_app(|app| app.fill_forward(&text.to_lowercase()));
     });
     window.on_forward_pick(forward_pick);
+    window.on_reply_to(|id| message_action(id, "reply".into()));
+    window.on_composer_link_dismiss(|| {
+        with_app(|app| {
+            app.link_preview_disabled = true;
+            if let Some(ui) = app.ui.upgrade() {
+                ui.set_composer_link_off(true);
+            }
+        });
+    });
+}
+
+/// Detects the first URL in the composer so the user can disable its link preview.
+pub(crate) fn find_first_url(text: &str) -> Option<String> {
+    for raw in text.split_whitespace() {
+        let trimmed = raw.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | ';'));
+        let lower = trimmed.to_ascii_lowercase();
+        let ok = (lower.starts_with("http://") && trimmed.len() > 7)
+            || (lower.starts_with("https://") && trimmed.len() > 8)
+            || (lower.starts_with("t.me/") && trimmed.len() > 5);
+        if ok && trimmed.contains('.') {
+            return Some(trimmed.to_owned());
+        }
+    }
+    None
+}
+
+pub(crate) fn update_link_preview(text: &str) {
+    let url = find_first_url(text).unwrap_or_default();
+    with_app(|app| {
+        if app.link_preview_url != url {
+            app.link_preview_url = url.clone();
+            app.link_preview_disabled = false;
+        }
+        if let Some(ui) = app.ui.upgrade() {
+            ui.set_composer_link_url(url.into());
+            ui.set_composer_link_off(app.link_preview_disabled);
+        }
+    });
+}
+
+pub(crate) fn clear_link_preview(ui: Option<&AppWindow>) {
+    with_app(|app| {
+        app.link_preview_url.clear();
+        app.link_preview_disabled = false;
+    });
+    if let Some(ui) = ui {
+        ui.set_composer_link_url(SharedString::new());
+        ui.set_composer_link_off(false);
+    }
+}
+
+/// A locally queued text message that failed to send, kept so the user can
+/// retry or discard it from its context menu without overwriting a new draft.
+#[derive(Clone)]
+pub(crate) struct FailedSend {
+    pub peer: i64,
+    pub text: String,
+    pub reply_to: Option<i32>,
+    pub mode: chats::SendMode,
 }
 
 pub(crate) fn message_action(id: i32, name: SharedString) {
+    if id < 0 {
+        match name.as_str() {
+            "retry" => {
+                let entry = with_app(|app| {
+                    let item = app.failed_sends.remove(&id)?;
+                    app.remove_ids(&[id]);
+                    Some(item)
+                })
+                .flatten();
+                if let Some(item) = entry {
+                    send_text_with_options(item.peer, item.text, item.reply_to, item.mode, true);
+                }
+            }
+            "discard" => {
+                with_app(|app| {
+                    app.failed_sends.remove(&id);
+                    app.remove_ids(&[id]);
+                });
+            }
+            _ => {}
+        }
+        return;
+    }
     let Some(Some(row)) = with_app(|app| app.messages.iter().find(|m| m.id == id).cloned()) else {
         return;
     };
     match name.as_str() {
         "reply" => start_reply(&row),
         "copy" => {
+            if row.noforwards {
+                crate::menus::toast(tr!("Copying is forbidden in this chat"));
+                return;
+            }
             if let Some(ui) = ui() {
                 ui.invoke_copy_text(row.text.as_str().into());
             }
@@ -71,6 +157,10 @@ pub(crate) fn message_action(id: i32, name: SharedString) {
         }
         // Makes this one bubble selectable (see MessageView in app.slint).
         "select" => {
+            if row.noforwards {
+                crate::menus::toast(tr!("Copying is forbidden in this chat"));
+                return;
+            }
             if let Some(ui) = ui() {
                 ui.set_selecting_id(row.id);
             }
@@ -108,6 +198,10 @@ pub(crate) fn message_action(id: i32, name: SharedString) {
         }
         // An album goes as a whole.
         "forward" => {
+            if row.noforwards {
+                crate::menus::toast(tr!("Forwarding is forbidden in this chat"));
+                return;
+            }
             let ids = with_app(|app| app.with_albums(&[id])).unwrap_or_default();
             open_forward(ids);
         }
@@ -335,7 +429,9 @@ fn send_text_with_mode(text: SharedString, mode: chats::SendMode) {
     if text.trim().is_empty() {
         return;
     }
-    let Some(Some((peer, compose, thread))) = with_app(|app| app.chat.map(|peer| (peer, app.compose, app.thread))) else {
+    let Some(Some((peer, compose, thread, link_preview))) = with_app(|app| {
+        app.chat.map(|peer| (peer, app.compose, app.thread, !app.link_preview_disabled))
+    }) else {
         return;
     };
     if let Some(ui) = ui() {
@@ -345,14 +441,22 @@ fn send_text_with_mode(text: SharedString, mode: chats::SendMode) {
         ui.set_chat_error(SharedString::new());
         ui.set_bar_mode(SharedString::new());
         ui.invoke_scroll_to_bottom();
+        ui.set_composer_link_url(SharedString::new());
+        ui.set_composer_link_off(false);
     }
-    with_app(|app| app.compose = Compose::None);
+    with_app(|app| {
+        app.compose = Compose::None;
+        app.link_preview_url.clear();
+        app.link_preview_disabled = false;
+    });
     let draft = text.clone();
-    let failed = move |app: &mut App, err: &oxigram_core::error::UiError| {
+    let failed_edit = move |app: &mut App, err: &oxigram_core::error::UiError| {
         app.chat_error(err);
         if app.chat == Some(peer) {
-            if let Some(ui) = app.ui.upgrade() {
-                ui.invoke_set_composer(draft.into());
+            if let Some(ui) = app.ui.upgrade()
+                && ui.get_composer_text().trim().is_empty()
+            {
+                ui.invoke_set_composer(draft.clone().into());
             }
         } else {
             // Another chat is open now: the text goes back to its own draft.
@@ -367,7 +471,7 @@ fn send_text_with_mode(text: SharedString, mode: chats::SendMode) {
                 move |done| {
                     with_app(|app| match done {
                         Ok(()) => app.set_edited(peer, id, edited),
-                        Err(err) => failed(app, &err),
+                        Err(err) => failed_edit(app, &err),
                     });
                 },
             );
@@ -377,29 +481,90 @@ fn send_text_with_mode(text: SharedString, mode: chats::SendMode) {
                 Compose::Reply(id) => Some(id),
                 _ => thread,
             };
-            run(
-                async move { chats::send_message_with(tg(), peer, &text, reply_to, mode).await },
-                move |sent| {
-                    with_app(|app| match sent {
-                        Ok(Some(row)) => {
-                            app.add_message(row);
-                            if mode == chats::SendMode::Silent {
-                                crate::menus::toast(tr!("Sent silently"));
-                            }
-                        }
-                        Ok(None) => {
-                            let note = match mode {
-                                chats::SendMode::WhenOnline => tr!("Will send when online"),
-                                _ => tr!("Message scheduled"),
-                            };
-                            crate::menus::toast(note);
-                        }
-                        Err(err) => failed(app, &err),
-                    });
-                },
-            );
+            send_text_with_options(peer, text, reply_to, mode, link_preview);
         }
     }
+}
+
+fn send_text_with_options(
+    peer: i64,
+    text: String,
+    reply_to: Option<i32>,
+    mode: chats::SendMode,
+    link_preview: bool,
+) {
+    let draft = text.clone();
+    run(
+        async move { chats::send_message_with_preview(tg(), peer, &text, reply_to, mode, link_preview).await },
+        move |sent| {
+            with_app(|app| match sent {
+                Ok(Some(row)) => {
+                    app.add_message(row);
+                    if mode == chats::SendMode::Silent {
+                        crate::menus::toast(tr!("Sent silently"));
+                    }
+                }
+                Ok(None) => {
+                    let note = match mode {
+                        chats::SendMode::WhenOnline => tr!("Will send when online"),
+                        _ => tr!("Message scheduled"),
+                    };
+                    crate::menus::toast(note);
+                }
+                Err(err) => {
+                    app.chat_error(&err);
+                    if app.chat == Some(peer) {
+                        let id = app.next_failed_id;
+                        app.next_failed_id -= 1;
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs() as i64);
+                        app.failed_sends.insert(
+                            id,
+                            FailedSend {
+                                peer,
+                                text: draft.clone(),
+                                reply_to,
+                                mode,
+                            },
+                        );
+                        app.add_message(oxigram_core::store::chats::MessageRow {
+                            id,
+                            peer_id: peer,
+                            sender_id: None,
+                            sender_name: String::new(),
+                            sender_photo: None,
+                            date: now,
+                            text: draft,
+                            kind: "text".into(),
+                            outgoing: true,
+                            edited: false,
+                            image_w: 0,
+                            image_h: 0,
+                            file_name: String::new(),
+                            file_size: 0,
+                            playable: false,
+                            duration: 0,
+                            waveform: Vec::new(),
+                            track: String::new(),
+                            buttons: Vec::new(),
+                            forwarded_from: String::new(),
+                            forwarded_from_id: None,
+                            noforwards: false,
+                            grouped_id: None,
+                            reactions: Vec::new(),
+                            reply_to_id: reply_to,
+                            comments: 0,
+                            entities: Vec::new(),
+                            web: None,
+                        });
+                    } else {
+                        crate::drafts::set(peer, &draft);
+                    }
+                }
+            });
+        },
+    );
 }
 
 impl App {

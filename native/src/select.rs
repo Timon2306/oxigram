@@ -73,10 +73,20 @@ pub fn wire(window: &AppWindow) {
         }
     });
     window.on_select_forward(|| {
-        let ids = with_app(|app| app.with_albums(&app.selected.clone())).unwrap_or_default();
-        if !ids.is_empty() {
-            crate::messages::open_forward(ids);
-            with_app(App::clear_selection);
+        let found = with_app(|app| {
+            let ids = app.with_albums(&app.selected.clone());
+            let blocked = ids
+                .iter()
+                .any(|id| app.messages.iter().any(|m| m.id == *id && m.noforwards));
+            (ids, blocked)
+        });
+        if let Some((ids, blocked)) = found {
+            if blocked {
+                crate::menus::toast(oxigram_core::tr!("Forwarding is forbidden in this chat"));
+            } else if !ids.is_empty() {
+                crate::messages::open_forward(ids);
+                with_app(App::clear_selection);
+            }
         }
     });
 }

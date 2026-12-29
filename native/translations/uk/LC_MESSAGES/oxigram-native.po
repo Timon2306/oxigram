@@ -2400,3 +2400,54 @@ msgstr "Ще"
 
 msgid "Recent"
 msgstr "Недавні"
+
+msgid "Added to send queue ({})"
+msgstr "Додано до черги надсилання ({})"
+
+msgid "admin"
+msgstr "адмін"
+
+msgid "closed"
+msgstr "закрита"
+
+msgid "Copying is forbidden in this chat"
+msgstr "Копіювання заборонено в цьому чаті"
+
+msgid "Forwarded from {}"
+msgstr "Переслано від {}"
+
+msgid "Forwarded message"
+msgstr "Переслане повідомлення"
+
+msgid "Forwarding is forbidden in this chat"
+msgstr "Пересилання заборонено в цьому чаті"
+
+msgid "Link preview: {}"
+msgstr "Попередній перегляд посилання: {}"
+
+msgid "Manage members"
+msgstr "Керування учасниками"
+
+msgid "Member added"
+msgstr "Учасника додано"
+
+msgid "Member removed"
+msgstr "Учасника видалено"
+
+msgid "No topics"
+msgstr "Тем немає"
+
+msgid "owner"
+msgstr "власник"
+
+msgid "Remove"
+msgstr "Видалити"
+
+msgid "Retry"
+msgstr "Повторити"
+
+msgid "Saving is forbidden in this chat"
+msgstr "Збереження заборонено в цьому чаті"
+
+msgid "Topics"
+msgstr "Теми"

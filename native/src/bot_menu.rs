@@ -56,27 +56,36 @@ pub fn load(peer: i64, is_bot: bool, generation: u64) {
         async move { chats::bot_commands(tg(), peer).await },
         move |result| {
             let Ok(commands) = result else { return };
-            with_app(|app| {
-                if app.generation != generation || app.chat != Some(peer) {
-                    return;
-                }
-                app.bot_menu = BotMenu {
-                    peer: Some(peer),
-                    commands,
-                };
-                if let Some(ui) = app.ui.upgrade() {
-                    let items: Vec<BotCommandItem> =
-                        app.bot_menu.commands.iter().map(to_item).collect();
-                    ui.set_bot_commands(ModelRc::new(VecModel::from(items)));
-                    let text = ui.get_composer_text();
-                    let matches = filter_commands(&app.bot_menu.commands, text.as_str());
-                    ui.set_bot_command_suggestions(ModelRc::new(VecModel::from(
-                        matches.into_iter().map(to_item).collect::<Vec<_>>(),
-                    )));
-                }
-            });
+            set_commands(peer, generation, commands);
         },
     );
+}
+
+/// Applies already-fetched bot commands for `peer` (reused from group `peer_info`
+/// so opening a group does not fire a second `GetFullChat`/`GetFullChannel`).
+pub fn set_commands(peer: i64, generation: u64, commands: Vec<BotCommandInfo>) {
+    if commands.is_empty() {
+        return;
+    }
+    with_app(|app| {
+        if app.generation != generation || app.chat != Some(peer) {
+            return;
+        }
+        app.bot_menu = BotMenu {
+            peer: Some(peer),
+            commands,
+        };
+        if let Some(ui) = app.ui.upgrade() {
+            let items: Vec<BotCommandItem> =
+                app.bot_menu.commands.iter().map(to_item).collect();
+            ui.set_bot_commands(ModelRc::new(VecModel::from(items)));
+            let text = ui.get_composer_text();
+            let matches = filter_commands(&app.bot_menu.commands, text.as_str());
+            ui.set_bot_command_suggestions(ModelRc::new(VecModel::from(
+                matches.into_iter().map(to_item).collect::<Vec<_>>(),
+            )));
+        }
+    });
 }
 
 pub fn update_suggestions(text: &str) {

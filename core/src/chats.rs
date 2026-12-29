@@ -303,6 +303,17 @@ pub async fn send_message_with(
     reply_to: Option<i32>,
     mode: SendMode,
 ) -> Result<Option<MessageRow>, UiError> {
+    send_message_with_preview(tg, peer_id, text, reply_to, mode, true).await
+}
+
+pub async fn send_message_with_preview(
+    tg: &Telegram,
+    peer_id: i64,
+    text: &str,
+    reply_to: Option<i32>,
+    mode: SendMode,
+    link_preview: bool,
+) -> Result<Option<MessageRow>, UiError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(UiError::new("MESSAGE_EMPTY", "message is empty"));
@@ -318,7 +329,8 @@ pub async fn send_message_with(
     let mut message = grammers_client::message::InputMessage::new()
         .text(plain)
         .fmt_entities(entities)
-        .reply_to(reply_to);
+        .reply_to(reply_to)
+        .link_preview(link_preview);
     let scheduled = match mode {
         SendMode::Normal => false,
         SendMode::Silent => {
@@ -496,7 +508,7 @@ pub async fn message_file(
     let partial = path.with_extension("part");
     let mut guard = RemoveOnDrop(Some(partial.clone()));
     download_to(&handles, &media, &partial, progress).await?;
-    std::fs::rename(&partial, &path)?;
+    media::replace_file(&partial, &path)?;
     guard.0 = None;
     trim_cache(&dir, FILE_CACHE_LIMIT, &path);
     Ok(path_string(path))
@@ -721,10 +733,22 @@ pub async fn save_file(
     ));
     let guard = RemoveOnDrop(Some(partial.clone()));
     download_to(&handles, &media, &partial, progress).await?;
-    if path.exists() {
-        std::fs::remove_file(&path)?;
-    }
-    std::fs::rename(&partial, &path)?;
+    let path = if chosen {
+        media::replace_file(&partial, &path)?;
+        path
+    } else {
+        // Avoid deleting or overwriting a file created while downloading.
+        let mut final_path = path;
+        for _ in 0..50 {
+            if final_path.exists() {
+                final_path = unique_path(&dir, &name);
+            } else {
+                break;
+            }
+        }
+        media::replace_file(&partial, &final_path)?;
+        final_path
+    };
     std::mem::forget(guard);
     Ok(path_string(path))
 }
@@ -810,6 +834,52 @@ pub struct PeerInfo {
     pub media: Vec<MediaCount>,
     /// Recent participants in a group/supergroup (display name, optional @username).
     pub participants: Vec<String>,
+    /// Bot commands published in this group or supergroup (from `FullChat.bot_info`).
+    pub bot_commands: Vec<BotCommandInfo>,
+    /// True when the supergroup has forum topics enabled.
+    pub forum: bool,
+}
+
+/// A forum topic shown in the topic picker of a forum supergroup.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicRow {
+    pub id: i32,
+    pub title: String,
+    pub unread: i32,
+    pub pinned: bool,
+    pub closed: bool,
+    pub icon_color: i32,
+}
+
+/// Fetches up to 100 forum topics of a forum supergroup (pinned first).
+pub async fn topics(tg: &Telegram, peer_id: i64) -> Result<Vec<TopicRow>, UiError> {
+    let handles = tg.handles().await?;
+    let peer_ref = resolve_peer(&handles, peer_id).await?;
+    let request = tl::functions::messages::GetForumTopics {
+        peer: (&peer_ref).into(),
+        q: None,
+        offset_date: 0,
+        offset_id: 0,
+        offset_topic: 0,
+        limit: 100,
+    };
+    let tl::enums::messages::ForumTopics::Topics(found) = handles.client.invoke(&request).await?;
+    Ok(found
+        .topics
+        .into_iter()
+        .filter_map(|topic| match topic {
+            tl::enums::ForumTopic::Topic(t) => Some(TopicRow {
+                id: t.id,
+                title: t.title,
+                unread: t.unread_count,
+                pinned: t.pinned,
+                closed: t.closed,
+                icon_color: t.icon_color,
+            }),
+            _ => None,
+        })
+        .collect())
 }
 
 #[derive(Serialize)]
@@ -907,33 +977,62 @@ pub async fn send_vote(tg: &Telegram, peer_id: i64, msg_id: i32, options: Vec<Ve
     Ok(())
 }
 
-/// Fetches the command list published by a bot in its `BotInfo`.
-/// Returns an empty list for non-bots or bots without registered commands.
+fn collect_bot_commands(infos: Vec<tl::enums::BotInfo>) -> Vec<BotCommandInfo> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for tl::enums::BotInfo::Info(info) in infos {
+        for tl::enums::BotCommand::Command(cmd) in info.commands.unwrap_or_default() {
+            let command = cmd.command.trim_start_matches('/').to_owned();
+            if command.is_empty() || !seen.insert(command.to_lowercase()) {
+                continue;
+            }
+            out.push(BotCommandInfo {
+                command,
+                description: cmd.description,
+            });
+        }
+    }
+    out
+}
+
+/// Fetches the command list published by a bot in its `BotInfo`, or by bots in
+/// a group/supergroup. Returns an empty list for plain users or channels without commands.
 pub async fn bot_commands(tg: &Telegram, peer_id: i64) -> Result<Vec<BotCommandInfo>, UiError> {
     let handles = tg.handles().await?;
     let peer_ref = resolve_peer(&handles, peer_id).await?;
-    if !matches!(peer_ref.id.kind(), PeerKind::User) {
-        return Ok(Vec::new());
-    }
-    let request = tl::functions::users::GetFullUser {
-        id: (&peer_ref).into(),
+    let infos = match peer_ref.id.kind() {
+        PeerKind::User => {
+            let request = tl::functions::users::GetFullUser {
+                id: (&peer_ref).into(),
+            };
+            let tl::enums::users::UserFull::Full(full) = handles.client.invoke(&request).await?;
+            let tl::enums::UserFull::Full(user) = full.full_user;
+            user.bot_info.into_iter().collect()
+        }
+        PeerKind::Chat => {
+            let request = tl::functions::messages::GetFullChat {
+                chat_id: peer_ref.id.bare_id().unwrap_or_default(),
+            };
+            let tl::enums::messages::ChatFull::Full(full) = handles.client.invoke(&request).await?;
+            match full.full_chat {
+                tl::enums::ChatFull::Full(chat) => chat.bot_info.unwrap_or_default(),
+                tl::enums::ChatFull::ChannelFull(channel) => channel.bot_info,
+                _ => Vec::new(),
+            }
+        }
+        PeerKind::Channel => {
+            let request = tl::functions::channels::GetFullChannel {
+                channel: (&peer_ref).into(),
+            };
+            let tl::enums::messages::ChatFull::Full(full) = handles.client.invoke(&request).await?;
+            match full.full_chat {
+                tl::enums::ChatFull::ChannelFull(channel) => channel.bot_info,
+                tl::enums::ChatFull::Full(chat) => chat.bot_info.unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        }
     };
-    let tl::enums::users::UserFull::Full(full) = handles.client.invoke(&request).await?;
-    let tl::enums::UserFull::Full(user) = full.full_user;
-    let Some(tl::enums::BotInfo::Info(info)) = user.bot_info else {
-        return Ok(Vec::new());
-    };
-    let commands = info
-        .commands
-        .unwrap_or_default()
-        .into_iter()
-        .map(|tl::enums::BotCommand::Command(cmd)| BotCommandInfo {
-            command: cmd.command.trim_start_matches('/').to_owned(),
-            description: cmd.description,
-        })
-        .filter(|cmd| !cmd.command.is_empty())
-        .collect();
-    Ok(commands)
+    Ok(collect_bot_commands(infos))
 }
 
 /// The shared-media sections of a profile, in Telegram's order.
@@ -1010,6 +1109,8 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
     use tl::enums::ChatFull;
     let mut extra = Extra::default();
     let mut participants = Vec::new();
+    let mut bot_commands = Vec::new();
+    let mut forum = false;
     let (about, members) = match peer_ref.id.kind() {
         PeerKind::User => {
             let request = tl::functions::users::GetFullUser {
@@ -1048,6 +1149,7 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                 ChatFull::Full(chat) => {
                     extra.muted = is_muted(&chat.notify_settings);
                     extra.invite_link = invite_link(chat.exported_invite);
+                    bot_commands = collect_bot_commands(chat.bot_info.unwrap_or_default());
                     let members = match chat.participants {
                         tl::enums::ChatParticipants::Participants(list) => {
                             Some(list.participants.len() as i32)
@@ -1056,7 +1158,10 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                     };
                     (chat.about, members)
                 }
-                ChatFull::ChannelFull(channel) => (channel.about, channel.participants_count),
+                ChatFull::ChannelFull(channel) => {
+                    bot_commands = collect_bot_commands(channel.bot_info);
+                    (channel.about, channel.participants_count)
+                }
                 _ => (String::new(), None),
             }
         }
@@ -1084,9 +1189,25 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
                     extra.muted = is_muted(&channel.notify_settings);
                     extra.online = channel.online_count.filter(|count| *count > 0);
                     extra.invite_link = invite_link(channel.exported_invite);
+                    bot_commands = collect_bot_commands(channel.bot_info);
+                    if summary.kind == "group" {
+                        let req = tl::functions::channels::GetChannels {
+                            id: vec![(&peer_ref).into()],
+                        };
+                        if let Ok(tl::enums::messages::Chats::Chats(found)) =
+                            handles.client.invoke(&req).await
+                        {
+                            forum = found.chats.iter().any(|chat| {
+                                matches!(chat, tl::enums::Chat::Channel(ch) if ch.forum)
+                            });
+                        }
+                    }
                     (channel.about, channel.participants_count)
                 }
-                ChatFull::Full(chat) => (chat.about, None),
+                ChatFull::Full(chat) => {
+                    bot_commands = collect_bot_commands(chat.bot_info.unwrap_or_default());
+                    (chat.about, None)
+                }
                 _ => (String::new(), None),
             }
         }
@@ -1129,6 +1250,8 @@ pub async fn peer_info(tg: &Telegram, peer_id: i64) -> Result<PeerInfo, UiError>
         muted: extra.muted,
         media,
         participants,
+        bot_commands,
+        forum: forum || matches!(&peer, Peer::Channel(ch) if ch.raw.forum),
     })
 }
 
@@ -1509,6 +1632,7 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
         .image
         .as_ref()
         .map_or((0, 0), |image| (image.width, image.height));
+    let forwarded = forwarded_from(message);
     MessageRow {
         id: message.id(),
         peer_id,
@@ -1532,6 +1656,9 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
         waveform: info.waveform,
         track: info.track,
         buttons: buttons(message),
+        forwarded_from: forwarded.0,
+        forwarded_from_id: forwarded.1,
+        noforwards: matches!(&message.raw, tl::enums::Message::Message(raw) if raw.noforwards),
         grouped_id: message.grouped_id().map(|id| id.to_string()),
         reply_to_id: message.reply_to_message_id(),
         entities: if message.action().is_some() {
@@ -1561,6 +1688,25 @@ pub fn message_row(message: &Message, peer_id: i64) -> MessageRow {
 
 pub fn dialog_id(id: PeerId) -> i64 {
     id.bot_api_dialog_id().unwrap_or_default()
+}
+
+/// Original author name (when carried on the header) or dialog ID of a forwarded message.
+fn forwarded_from(message: &Message) -> (String, Option<i64>) {
+    let Some(tl::enums::MessageFwdHeader::Header(hdr)) = message.forward_header() else {
+        return (String::new(), None);
+    };
+    if let Some(name) = hdr.from_name.filter(|n| !n.trim().is_empty()) {
+        return (name, None);
+    }
+    if let Some(peer) = hdr.from_id {
+        let peer_id = match peer {
+            tl::enums::Peer::User(u) => PeerId::user(u.user_id),
+            tl::enums::Peer::Chat(c) => PeerId::chat(c.chat_id),
+            tl::enums::Peer::Channel(c) => PeerId::channel(c.channel_id),
+        };
+        return (String::new(), peer_id.map(dialog_id));
+    }
+    (hdr.post_author.unwrap_or_default(), None)
 }
 
 /// The inline keyboard of a message, row by row.

@@ -2400,3 +2400,54 @@ msgstr "Ещё"
 
 msgid "Recent"
 msgstr "Недавние"
+
+msgid "Added to send queue ({})"
+msgstr "Добавлено в очередь отправки ({})"
+
+msgid "admin"
+msgstr "админ"
+
+msgid "closed"
+msgstr "закрыта"
+
+msgid "Copying is forbidden in this chat"
+msgstr "Копирование запрещено в этом чате"
+
+msgid "Forwarded from {}"
+msgstr "Переслано от {}"
+
+msgid "Forwarded message"
+msgstr "Пересланное сообщение"
+
+msgid "Forwarding is forbidden in this chat"
+msgstr "Пересылка запрещена в этом чате"
+
+msgid "Link preview: {}"
+msgstr "Превью ссылки: {}"
+
+msgid "Manage members"
+msgstr "Управление участниками"
+
+msgid "Member added"
+msgstr "Участник добавлен"
+
+msgid "Member removed"
+msgstr "Участник удалён"
+
+msgid "No topics"
+msgstr "Тем нет"
+
+msgid "owner"
+msgstr "владелец"
+
+msgid "Remove"
+msgstr "Удалить"
+
+msgid "Retry"
+msgstr "Повторить"
+
+msgid "Saving is forbidden in this chat"
+msgstr "Сохранение запрещено в этом чате"
+
+msgid "Topics"
+msgstr "Темы"

@@ -276,12 +276,40 @@ pub async fn fetch(client: &Client, source: &ImageSource, path: &Path) -> Result
     let partial = path.with_extension(format!("{}.{part}.part", std::process::id()));
     // Sealed while a passcode is set (see vault::read_media).
     let result = std::fs::write(&partial, crate::vault::seal_media(bytes))
-        .and_then(|()| std::fs::rename(&partial, path));
+        .and_then(|()| replace_file(&partial, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
     result?;
     Ok(())
+}
+
+/// Renames `partial` onto `target`, retrying briefly on Windows when an
+/// antivirus scanner or viewer temporarily holds the destination open.
+pub(crate) fn replace_file(partial: &Path, target: &Path) -> std::io::Result<()> {
+    let delays_ms = [20u64, 40, 80, 160, 250, 350];
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(partial, target) {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt < delays_ms.len() && should_retry_rename(&err) => {
+                std::thread::sleep(std::time::Duration::from_millis(delays_ms[attempt]));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn should_retry_rename(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(5 | 32 | 33)) {
+        return true;
+    }
+    false
 }
 
 fn photo_image(media: &tl::types::MessageMediaPhoto) -> Option<ImageSource> {

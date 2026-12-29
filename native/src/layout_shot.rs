@@ -426,7 +426,7 @@ fn readme_shot() {
             span_in(code_text, "pre", "fn main() {\n    println!(\"hi\");\n}", Some("rust")),
             span_in(code_text, "pre", "echo ok", None),
         ];
-        let code_blocks = crate::links::split_blocks(code_text, &code_entities, 10, true);
+        let code_blocks = crate::links::split_blocks(code_text, &code_entities, 10, true, false, false);
         let edit_src = "hello world\nSee Oxigram docs";
         let edit_entities = [
             span_in(edit_src, "quote", "hello world", None),
@@ -441,6 +441,7 @@ fn readme_shot() {
                 id: 10,
                 text: code_text.into(),
                 blocks: code_blocks,
+                forwarded: "Forwarded from Alice".into(),
                 multiline: true,
                 wide: true,
                 tail: true,

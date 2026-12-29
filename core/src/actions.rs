@@ -1035,3 +1035,207 @@ pub async fn search_global(
     }
     Ok(found)
 }
+
+/// A member of a group or supergroup for the management modal.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMember {
+    pub id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub is_creator: bool,
+    pub is_admin: bool,
+}
+
+/// Lists up to 100 members of a group or supergroup.
+pub async fn group_members(tg: &Telegram, peer_id: i64) -> Result<Vec<GroupMember>, UiError> {
+    let handles = tg.handles().await?;
+    let peer_ref = resolve_peer(&handles, peer_id).await?;
+    let mut users_map = std::collections::HashMap::new();
+    let mut roles: Vec<(i64, bool, bool)> = Vec::new();
+    match peer_ref.id.kind() {
+        PeerKind::Channel => {
+            let req = tl::functions::channels::GetParticipants {
+                channel: (&peer_ref).into(),
+                filter: tl::enums::ChannelParticipantsFilter::ChannelParticipantsRecent,
+                offset: 0,
+                limit: 100,
+                hash: 0,
+            };
+            let tl::enums::channels::ChannelParticipants::Participants(list) =
+                handles.client.invoke(&req).await?
+            else {
+                return Ok(Vec::new());
+            };
+            for u in list.users {
+                if let tl::enums::User::User(user) = u {
+                    users_map.insert(user.id, user);
+                }
+            }
+            for p in list.participants {
+                match p {
+                    tl::enums::ChannelParticipant::Creator(c) => roles.push((c.user_id, true, false)),
+                    tl::enums::ChannelParticipant::Admin(a) => roles.push((a.user_id, false, true)),
+                    tl::enums::ChannelParticipant::Participant(m) => roles.push((m.user_id, false, false)),
+                    tl::enums::ChannelParticipant::ParticipantSelf(m) => roles.push((m.user_id, false, false)),
+                    _ => {}
+                }
+            }
+        }
+        PeerKind::Chat => {
+            let req = tl::functions::messages::GetFullChat {
+                chat_id: peer_ref.id.bare_id().unwrap_or_default(),
+            };
+            let tl::enums::messages::ChatFull::Full(full) = handles.client.invoke(&req).await?;
+            for u in full.users {
+                if let tl::enums::User::User(user) = u {
+                    users_map.insert(user.id, user);
+                }
+            }
+            if let tl::enums::ChatFull::Full(chat) = full.full_chat
+                && let tl::enums::ChatParticipants::Participants(list) = chat.participants
+            {
+                for p in list.participants {
+                    match p {
+                        tl::enums::ChatParticipant::Creator(c) => roles.push((c.user_id, true, false)),
+                        tl::enums::ChatParticipant::Admin(a) => roles.push((a.user_id, false, true)),
+                        tl::enums::ChatParticipant::Participant(m) => roles.push((m.user_id, false, false)),
+                    }
+                }
+            }
+        }
+        PeerKind::User => return Ok(Vec::new()),
+    }
+    let out = roles
+        .into_iter()
+        .filter_map(|(uid, is_creator, is_admin)| {
+            let user = users_map.get(&uid)?;
+            let name = [user.first_name.as_deref(), user.last_name.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let name = if name.is_empty() {
+                user.username.clone().unwrap_or_else(|| uid.to_string())
+            } else {
+                name
+            };
+            Some(GroupMember {
+                id: uid,
+                name,
+                username: user.username.clone().filter(|u| !u.is_empty()),
+                is_creator,
+                is_admin,
+            })
+        })
+        .collect();
+    Ok(out)
+}
+
+/// Invites a user by `@username` into a group or supergroup.
+pub async fn invite_member(tg: &Telegram, peer_id: i64, username: &str) -> Result<(), UiError> {
+    let clean = username.trim().trim_start_matches('@');
+    if clean.is_empty() {
+        return Err(UiError::new("USERNAME_INVALID", "username is empty"));
+    }
+    let handles = tg.handles().await?;
+    let peer_ref = resolve_peer(&handles, peer_id).await?;
+    let tl::enums::contacts::ResolvedPeer::Peer(resolved) = handles
+        .client
+        .invoke(&tl::functions::contacts::ResolveUsername {
+            username: clean.to_owned(),
+            referer: None,
+        })
+        .await?;
+    let Some(user_peer) = resolved.users.into_iter().find_map(|u| match u {
+        tl::enums::User::User(user) => Some(tl::enums::InputUser::User(tl::types::InputUser {
+            user_id: user.id,
+            access_hash: user.access_hash.unwrap_or_default(),
+        })),
+        _ => None,
+    }) else {
+        return Err(UiError::new("USERNAME_NOT_OCCUPIED", "user not found"));
+    };
+    match peer_ref.id.kind() {
+        PeerKind::Channel => {
+            handles
+                .client
+                .invoke(&tl::functions::channels::InviteToChannel {
+                    channel: (&peer_ref).into(),
+                    users: vec![user_peer],
+                })
+                .await?;
+        }
+        PeerKind::Chat => {
+            handles
+                .client
+                .invoke(&tl::functions::messages::AddChatUser {
+                    chat_id: peer_ref.id.bare_id().unwrap_or_default(),
+                    user_id: user_peer,
+                    fwd_limit: 50,
+                })
+                .await?;
+        }
+        PeerKind::User => return Err(UiError::new("PEER_ID_INVALID", "not a group")),
+    }
+    Ok(())
+}
+
+/// Removes a user from a group or supergroup.
+pub async fn remove_member(tg: &Telegram, peer_id: i64, user_id: i64) -> Result<(), UiError> {
+    let handles = tg.handles().await?;
+    let peer_ref = resolve_peer(&handles, peer_id).await?;
+    let target_peer = resolve_peer(&handles, user_id).await?;
+    match peer_ref.id.kind() {
+        PeerKind::Channel => {
+            let rights = tl::enums::ChatBannedRights::Rights(tl::types::ChatBannedRights {
+                view_messages: true,
+                send_messages: false,
+                send_media: false,
+                send_stickers: false,
+                send_gifs: false,
+                send_games: false,
+                send_inline: false,
+                embed_links: false,
+                send_polls: false,
+                change_info: false,
+                invite_users: false,
+                pin_messages: false,
+                manage_topics: false,
+                send_photos: false,
+                send_videos: false,
+                send_roundvideos: false,
+                send_audios: false,
+                send_voices: false,
+                send_docs: false,
+                send_plain: false,
+                edit_rank: false,
+                send_reactions: false,
+                manage_linked_peers: false,
+                until_date: 0,
+            });
+            handles
+                .client
+                .invoke(&tl::functions::channels::EditBanned {
+                    channel: (&peer_ref).into(),
+                    participant: target_peer.into(),
+                    banned_rights: rights,
+                })
+                .await?;
+        }
+        PeerKind::Chat => {
+            handles
+                .client
+                .invoke(&tl::functions::messages::DeleteChatUser {
+                    revoke_history: false,
+                    chat_id: peer_ref.id.bare_id().unwrap_or_default(),
+                    user_id: target_peer.into(),
+                })
+                .await?;
+        }
+        PeerKind::User => return Err(UiError::new("PEER_ID_INVALID", "not a group")),
+    }
+    Ok(())
+}

@@ -316,15 +316,22 @@ pub fn wire(window: &AppWindow) {
 
 /// Right click in the viewer: the same dark menu as elsewhere.
 fn viewer_menu(x: f32, y: f32) {
-    let Some(Some((id, has_file, saved, caption, video))) = with_app(|app| {
+    let Some(Some((id, has_file, saved, caption, video, protected))) = with_app(|app| {
         let viewer = app.viewer.as_ref()?;
         let m = app.messages.iter().find(|m| m.id == viewer.id)?;
-        Some((viewer.id, viewer.file.is_some(), viewer.saved.is_some(), !m.text.is_empty(), viewer.player.is_some()))
+        Some((
+            viewer.id,
+            viewer.file.is_some(),
+            viewer.saved.is_some(),
+            !m.text.is_empty(),
+            viewer.player.is_some(),
+            m.noforwards,
+        ))
     }) else {
         return;
     };
     let mut items = Vec::new();
-    if has_file {
+    if has_file && !protected {
         // A video copies the frame on screen.
         items.push(if video {
             crate::context_menu::entry("copy-frame", &tr!("Copy Frame"), crate::context_menu::COPY)
@@ -337,14 +344,24 @@ fn viewer_menu(x: f32, y: f32) {
             crate::context_menu::entry("save", &tr!("Save"), crate::context_menu::SAVE)
         });
     }
-    items.push(crate::context_menu::entry("forward", &tr!("Forward"), crate::context_menu::FORWARD));
-    if caption {
-        items.push(crate::context_menu::entry("copy", &tr!("Copy Caption"), crate::context_menu::COPY));
+    if !protected {
+        items.push(crate::context_menu::entry("forward", &tr!("Forward"), crate::context_menu::FORWARD));
+        if caption {
+            items.push(crate::context_menu::entry("copy", &tr!("Copy Caption"), crate::context_menu::COPY));
+        }
+    }
+    if items.is_empty() {
+        return;
     }
     crate::context_menu::show(items, crate::context_menu::MenuTarget::Viewer(id), x, y);
 }
 
 pub fn viewer_action(id: i32, name: &str) {
+    let protected = with_app(|app| app.messages.iter().any(|m| m.id == id && m.noforwards)).unwrap_or(false);
+    if protected && matches!(name, "copy-frame" | "copy-image" | "save" | "forward" | "copy") {
+        crate::menus::toast(tr!("Copying is forbidden in this chat"));
+        return;
+    }
     match name {
         "copy-frame" => {
             let frame = ui().map(|window| window.get_viewer_image()).and_then(|image| image.to_rgba8());
@@ -1010,6 +1027,9 @@ mod tests {
             waveform: Vec::new(),
             track: String::new(),
             buttons: Vec::new(),
+            forwarded_from: String::new(),
+            forwarded_from_id: None,
+            noforwards: false,
             comments: 0,
             grouped_id: None,
             reactions: Vec::new(),

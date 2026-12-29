@@ -136,6 +136,10 @@ fn finished_path(key: (i64, i32)) -> Option<PathBuf> {
 /// A click on the card: download, cancel the download, or open the file.
 fn click(id: i32) {
     let Some(row) = row_of(id) else { return };
+    if row.noforwards {
+        crate::menus::toast(tr!("Saving is forbidden in this chat"));
+        return;
+    }
     let key = (row.peer_id, id);
     if let Some(path) = finished_path(key) {
         if path.is_file() {
@@ -242,7 +246,8 @@ pub fn menu_entries(m: &MessageRow) -> Vec<crate::MenuEntry> {
 /// Files, videos, audio and photos can be saved; self-destructing media is
 /// refused by the core.
 fn can_save(m: &MessageRow) -> bool {
-    matches!(m.kind.as_str(), "document" | "video" | "gif" | "audio" | "voice" | "round" | "photo")
+    !m.noforwards
+        && matches!(m.kind.as_str(), "document" | "video" | "gif" | "audio" | "voice" | "round" | "photo")
 }
 
 /// What the menu entries do.
@@ -261,6 +266,10 @@ pub fn menu_action(id: i32, action: &str) {
 
 /// Asks where to save, then downloads there; the card shows the progress.
 fn save_as(row: MessageRow) {
+    if row.noforwards {
+        crate::menus::toast(tr!("Saving is forbidden in this chat"));
+        return;
+    }
     let default = if row.file_name.trim().is_empty() {
         default_name(&row)
     } else {

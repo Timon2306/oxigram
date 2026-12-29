@@ -89,6 +89,19 @@ struct Active {
     name: String,
 }
 
+/// A batch waiting behind the currently uploading batch.
+struct QueuedBatch {
+    peer: i64,
+    caption: String,
+    reply: Option<i32>,
+    groups: Vec<Vec<Job>>,
+    tokens: Vec<String>,
+    sizes: HashMap<String, u64>,
+    total: u64,
+    count: usize,
+    name: String,
+}
+
 #[derive(Default)]
 struct State {
     files: Vec<Staged>,
@@ -96,6 +109,7 @@ struct State {
     running: Option<Running>,
     probe_timer: Option<slint::Timer>,
     send: Option<Active>,
+    queue: std::collections::VecDeque<QueuedBatch>,
     /// Files of one drop arrive as separate events; they are batched.
     dropped: Vec<PathBuf>,
 }
@@ -556,10 +570,6 @@ struct Job {
 
 fn go(caption: SharedString, compress: bool) {
     let caption = caption.to_string();
-    if st(|s| s.send.is_some()) {
-        crate::menus::toast(tr!("Wait for the sending to finish"));
-        return;
-    }
     if st(|s| s.files.is_empty()) {
         return;
     }
@@ -620,23 +630,44 @@ fn go(caption: SharedString, compress: bool) {
         }
         ui.set_send_open(false);
         ui.set_send_items(ModelRc::default());
-        ui.set_sending_progress(0.0);
-        ui.set_sending_active(true);
     }
     st(|s| s.running = None);
 
+    let batch = QueuedBatch { peer, caption, reply, groups, tokens, sizes, total, count, name };
+    let result = st(|s| {
+        if s.send.is_some() {
+            s.queue.push_back(batch);
+            Err(s.queue.len())
+        } else {
+            Ok(batch)
+        }
+    });
+    match result {
+        Err(n) => {
+            crate::menus::toast(tr!("Added to send queue ({})", n));
+            show_progress();
+        }
+        Ok(batch) => start_batch(batch),
+    }
+}
+
+fn start_batch(batch: QueuedBatch) {
     let Some(runtime) = RUNTIME.get() else { return };
-    let handle = runtime.spawn(send_all(peer, caption, reply, groups));
+    if let Some(ui) = ui() {
+        ui.set_sending_progress(0.0);
+        ui.set_sending_active(true);
+    }
+    let handle = runtime.spawn(send_all(batch.peer, batch.caption, batch.reply, batch.groups));
     st(|s| {
         s.send = Some(Active {
             abort: handle.abort_handle(),
-            tokens,
-            sizes,
+            tokens: batch.tokens,
+            sizes: batch.sizes,
             progress: HashMap::new(),
-            total,
-            count,
+            total: batch.total,
+            count: batch.count,
             finished: 0,
-            name,
+            name: batch.name,
         });
     });
     show_progress();
@@ -776,10 +807,16 @@ fn show_progress() {
             .iter()
             .map(|(t, b)| (*b).min(a.sizes.get(t).copied().unwrap_or(0)))
             .sum();
+        let queued = s.queue.len();
         let text = if a.count == 1 {
             tr!("Sending: {}", a.name)
         } else {
             tr!("Sending: {} of {}", (a.finished + 1).min(a.count), a.count)
+        };
+        let text = if queued > 0 {
+            format!("{text} (+{queued})")
+        } else {
+            text
         };
         Some((text, if a.total == 0 { 0.0 } else { done as f32 / a.total as f32 }))
     }) else {
@@ -790,21 +827,30 @@ fn show_progress() {
 }
 
 fn finish() {
-    st(|s| s.send = None);
-    if let Some(ui) = ui() {
+    let next = st(|s| {
+        s.send = None;
+        s.queue.pop_front()
+    });
+    if let Some(batch) = next {
+        start_batch(batch);
+    } else if let Some(ui) = ui() {
         ui.set_sending_active(false);
     }
 }
 
-/// The cross on the progress pill: stops the upload task.
+/// The cross on the progress pill: stops the current upload task and moves on
+/// to the next queued batch, if any.
 fn abort() {
-    let Some(active) = st(|s| s.send.take()) else { return };
+    let (active, next) = st(|s| (s.send.take(), s.queue.pop_front()));
+    let Some(active) = active else { return };
     active.abort.abort();
     actions::discard_uploads(tg(), &active.tokens);
-    if let Some(ui) = ui() {
+    crate::menus::toast(tr!("Sending cancelled"));
+    if let Some(batch) = next {
+        start_batch(batch);
+    } else if let Some(ui) = ui() {
         ui.set_sending_active(false);
     }
-    crate::menus::toast(tr!("Sending cancelled"));
 }
 
 #[cfg(test)]
